@@ -81,7 +81,19 @@
 
 **Вывод.** Сигналы — время суток, погода, движение, выход звука, место. Всё считается на телефоне. Решение — подсказка с отменой, как «Занятие по активному приложению» на ПК (`settingsPlace.activity`), а не жёсткий фильтр.
 
-## G. Перенос выбранной музыки на телефон (2026-11-08, к Q-38)
+## G. SIRTONE Auto: маршрут, interruption и CarPlay (2026-11-18)
+
+| Источник | Подтверждённый факт | Что переносим в SirTone |
+|---|---|---|
+| Apple AVAudioSession route changes [M60] | `routeChangeNotification` сообщает reason и previous route; после добавления устройства надо читать `currentRoute`, после удаления — previous route. Уведомление может прийти на secondary thread. | Единственный источник AudioRouteMonitor — реальный route; callback передаёт snapshot actor-у, не меняет БД/граф. |
+| Apple audio interruptions [M61] | Системная рекомендация resume — именно рекомендация; legacy `shouldResume` не отменяет пользовательское решение. | Храним `pausedByUser` отдельно; Auto не начинает после звонка/навигации вопреки паузе. |
+| Apple UIApplication idle timer [M62] | Idle timer по умолчанию включён; аудио не обязано держать экран; флаг нужно сбросить, когда он больше не нужен. | keep-awake только для видимого AutoPlayerView и только по opt-in; фон/выход/thermal/Low Power всегда снимают флаг. |
+| Apple CarPlay [M63] | Аудио-приложение требует entitlement `com.apple.developer.carplay-audio`; UI строится системными templates. | P3 adapter за feature flag после entitlement; не копируем iPhone-визуал в экран машины. |
+| Spotify driving mode, Samsung Modes, Core Motion [M53–M55] | BT и motion — полезные hints, но не надёжная идентичность одной физической машины. | Неизвестное имя `BT AUDIO`, зарядка и движение не дают auto-enter; сохраняемый matcher требует явного подтверждения. |
+
+**Вывод.** Паттерн референсов — route-first, confirmation for ambiguity, одна сессия и системные interruptions. Нельзя подменять реальный output BLE discovery или принимать тестовый сигнал за безопасный default.
+
+## H. Перенос выбранной музыки на телефон (2026-11-08, к Q-38)
 
 | Приложение | Как выбирают, что окажется на телефоне | Что берём |
 |---|---|---|
@@ -108,3 +120,7 @@ M1 https://github.com/xtool-org/xtool · M2 https://github.com/xtool-org/xtool/r
 - [M57] Finder — синхронизация музыки с iPhone, «вся» или «выбранные исполнители, альбомы, жанры, плейлисты»: https://support.apple.com/guide/mac-help/mchlbf6a1fab · отдельные песни только через плейлист: https://discussions.apple.com/thread/255906784 (2026-11-08)
 - [M58] MediaMonkey — «Отправить на» и список автосинхронизации: https://forums.sandisk.com/t/easiest-way-to-synch-sansaclip/43547 · https://ventismedia.com/mantis/view.php?id=8804 (2026-11-08)
 - [M59] Plexamp — загрузка альбомов и плейлистов, одной песни нет: https://forums.plex.tv/t/feature-request-download-individual-track-instead-of-entire-album/698449 · https://forums.plex.tv/t/download-entire-library-or-playlist-in-plexamp/646153 (2026-11-08)
+- [M60] Apple — Responding to audio route changes: https://developer.apple.com/documentation/avfaudio/responding-to-audio-route-changes (проверено 2026-11-18)
+- [M61] Apple — Handling audio interruptions: https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions (проверено 2026-11-18)
+- [M62] Apple — UIApplication.isIdleTimerDisabled: https://developer.apple.com/documentation/uikit/uiapplication/isidletimerdisabled (проверено 2026-11-18)
+- [M63] Apple — CarPlay Developer Guide / entitlement `com.apple.developer.carplay-audio`: https://developer.apple.com/download/files/CarPlay-Developer-Guide.pdf (проверено 2026-11-18)
