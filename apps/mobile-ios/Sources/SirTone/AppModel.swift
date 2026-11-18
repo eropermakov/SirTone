@@ -17,6 +17,9 @@ final class AppModel: ObservableObject {
     }
     /// «Обстановка» (D-149): motion, car, places, weather — steering «Моя волна».
     let context = ContextService()
+    /// P0 route probe. It observes the actual AVAudioSession output but makes no automatic change
+    /// until the reducer and hardware matrix have been accepted.
+    let autoRouteMonitor = AudioRouteMonitor()
     /// The running wave's profile: `my_wave` or `sleep` («Засыпательная волна»).
     @Published private(set) var waveProfile = "my_wave"
     @Published private(set) var counts: LibraryCounts?

@@ -7,6 +7,7 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod auto;
 pub mod collection;
 pub mod context;
 pub mod copies;

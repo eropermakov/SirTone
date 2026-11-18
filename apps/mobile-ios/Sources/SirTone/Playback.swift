@@ -22,6 +22,10 @@ final class Playback: ObservableObject {
     @Published private(set) var queue: [Item] = []
     @Published private(set) var index: Int?
     @Published private(set) var playing = false
+    /// A person (including a remote-control command) paused; Auto/system events may never undo it.
+    @Published private(set) var pausedByUser = false
+    /// An interruption or disappearing private route stopped this player; kept separate from intent.
+    @Published private(set) var interruptedBySystem = false
     @Published private(set) var positionMs: UInt64 = 0
     @Published private(set) var durationMs: UInt64 = 0
     @Published private(set) var liked = false
@@ -144,11 +148,25 @@ final class Playback: ObservableObject {
         if !engine.isRunning { try? engine.start() }
         core.play()
         playing = true
+        pausedByUser = false
+        interruptedBySystem = false
         startTimer()
         updateNowPlaying()
     }
 
     func pause() {
+        pausedByUser = true
+        interruptedBySystem = false
+        pauseCore()
+    }
+
+    /// Called only by AVAudioSession handlers. It intentionally does not mutate user intent.
+    private func pauseForSystem() {
+        interruptedBySystem = true
+        pauseCore()
+    }
+
+    private func pauseCore() {
         finishMix()
         core.pause()
         playing = false
@@ -617,7 +635,7 @@ final class Playback: ObservableObject {
         ) { [weak self] note in
             let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
             let began = raw == AVAudioSession.InterruptionType.began.rawValue
-            MainActor.assumeIsolated { if began { self?.pause() } }
+            MainActor.assumeIsolated { if began { self?.pauseForSystem() } }
         })
         observers.append(nc.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
@@ -625,7 +643,7 @@ final class Playback: ObservableObject {
             // Headphones pulled out: pause, as every player does.
             let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             let gone = raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
-            MainActor.assumeIsolated { if gone { self?.pause() } }
+            MainActor.assumeIsolated { if gone { self?.pauseForSystem() } }
         })
         observers.append(nc.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
