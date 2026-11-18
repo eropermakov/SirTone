@@ -8,7 +8,7 @@
 | A0.2 AudioRouteMonitor | да | arm64 Swift build: да | нет | нет | Swift snapshot фиксирует real route `portType`/`uid`/name/reason/generation; нужна матрица BT/USB/AUX/charging на iPhone. |
 | A0.3 route-loss и pause intent | да | Rust reducer + arm64 Swift build: да | нет | нет | `Playback` хранит `pausedByUser` и `interruptedBySystem`; route/interruption вызывает system pause. Нужны звонок, Siri, навигатор и loss-route прогоны. |
 | A0.4 flags/regression | да | arm64 Swift build: да | нет | нет | Все семь независимых flags существуют и выключены по умолчанию; обычный player не читает их и остаётся прежним. |
-| A1.1 reducer fixtures | да | 4/4 | n/a | нет | `cargo test -p sirtone-mobile-ffi auto --lib`; известная машина, неизвестный output, отказ, route-loss, stale generation и manual priority. |
+| A1.1 reducer fixtures | да | 4/4 + arm64 FFI build | n/a | нет | `cargo test -p sirtone-mobile-ffi auto --lib`; известная машина, неизвестный output, отказ, route-loss, stale generation и manual priority. UniFFI exposes value-only `AutoSession`/`AutoInput`/`AutoReduction`. |
 
 ## Что нельзя утверждать сейчас
 

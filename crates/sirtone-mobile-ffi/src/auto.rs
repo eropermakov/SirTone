@@ -6,7 +6,7 @@
 //! iPhone and cannot accidentally touch the real-time audio callback.
 
 /// Auto lifecycle, intentionally separate from Playback's playing/paused/interrupted state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AutoState {
     Normal,
     CarCandidate,
@@ -16,7 +16,7 @@ pub enum AutoState {
 }
 
 /// The only state Auto owns. Playback state stays in the native player.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AutoSession {
     pub state: AutoState,
     /// Monotonic native route generation. Earlier callbacks are ignored.
@@ -35,7 +35,7 @@ impl Default for AutoSession {
 }
 
 /// Normalized facts from the platform adapter. No Bluetooth discovery data belongs here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct AutoInput {
     pub generation: u64,
     pub actual_output: bool,
@@ -49,7 +49,7 @@ pub struct AutoInput {
 }
 
 /// The native app may apply at most one of these plans per input generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum AutoAction {
     IgnoreStale,
     NoChange,
@@ -60,12 +60,26 @@ pub enum AutoAction {
     PauseForUnsafeRoute,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AutoDecision {
     pub state: AutoState,
     pub action: AutoAction,
     /// A stable machine reason; UI owns all human text.
-    pub reason: &'static str,
+    pub reason: String,
+}
+
+/// A value-only FFI result: Swift owns actor serialization and persists the next session state.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AutoReduction {
+    pub session: AutoSession,
+    pub decision: AutoDecision,
+}
+
+/// FFI boundary for the mobile actor. No platform callback or database work happens here.
+#[uniffi::export]
+pub fn auto_reduce(mut session: AutoSession, input: AutoInput) -> AutoReduction {
+    let decision = reduce_auto(&mut session, input);
+    AutoReduction { session, decision }
 }
 
 /// Reduces a stable route snapshot. The adapter is responsible for debounce before calling it.
@@ -118,11 +132,11 @@ pub fn reduce_auto(session: &mut AutoSession, input: AutoInput) -> AutoDecision 
     decision(session.state, AutoAction::NoChange, "insufficient_evidence")
 }
 
-const fn decision(state: AutoState, action: AutoAction, reason: &'static str) -> AutoDecision {
+fn decision(state: AutoState, action: AutoAction, reason: &'static str) -> AutoDecision {
     AutoDecision {
         state,
         action,
-        reason,
+        reason: reason.to_owned(),
     }
 }
 
