@@ -234,7 +234,7 @@ Discovered → Probed → Copied(staging) → Identified → Placed → Indexed 
 - **Поля (белый список → безопасный SQL):** `title, artist, album, genre, year, added_at, last_played, play_count, skip_count, favorite_score, duration, bitrate, lossless, format, size, bpm, key, energy, valence, arousal, danceability, acousticness, vocal, lang, mood, activity, identity_state, path` + `in_playlist` + (1.3) `liked`, `familiarity` (любимое/знакомое/забытое/новое/нетронутое, `14` §9), `season_tag`, `explicit`.
 - Смарт-плейлист **нельзя править вручную** (Apple) — есть «Сохранить как обычный» (снимок); «живое» обновление при `library://changed` или по `refresh`.
 
-Примеры правил для уже существующего редактора: «праздничный джаз» — `all(title contains christmas/рождеств*, genre is jazz, energy < 0.6)`; «энергичные электронные ремиксы» — `all(genre is electronic, title contains remix, energy > 0.8)`. Это только сочетания существующих полей: внешний вид редактора, селекторов и эффектов не определён до согласования владельца.
+Примеры правил для уже существующего редактора: «праздничный джаз» — `all(any(title contains christmas, title contains рождеств), genre is jazz, energy < 0.6)`; «энергичные электронные ремиксы» — `all(genre is electronic, title contains remix, energy > 0.8)`. `contains` ищет подстроку, а не маску: русская и английская формы объединяются группой «любое». Это только сочетания существующих полей: внешний вид редактора, селекторов и эффектов не определён до согласования владельца.
 
 ### 8.2. Гибридные / продолжение
 

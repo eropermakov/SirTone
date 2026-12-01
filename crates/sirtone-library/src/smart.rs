@@ -1301,7 +1301,7 @@ mod tests {
         assert_eq!(
             titles(
                 &c,
-                r#"{"all":[{"contains":{"title":"christmas"}},{"is":{"genre":"jazz"}},{"lt":{"energy":0.6}}]}"#,
+                r#"{"all":[{"any":[{"contains":{"title":"christmas"}},{"contains":{"title":"рождеств"}}]},{"is":{"genre":"jazz"}},{"lt":{"energy":0.6}}]}"#,
             ),
             ["Christmas Jazz"]
         );
