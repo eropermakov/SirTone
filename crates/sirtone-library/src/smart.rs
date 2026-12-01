@@ -1285,6 +1285,36 @@ mod tests {
     }
 
     #[test]
+    fn combines_holiday_jazz_and_energetic_electronic_remix_rules() {
+        let c = fixture("owner-examples");
+        c.execute(
+            "UPDATE track SET title = 'Christmas Jazz', title_norm = 'christmas jazz', genre_main = 'Jazz', energy = 0.3 WHERE id = 3",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE track SET title = 'Electric Pulse (Remix)', title_norm = 'electric pulse remix', genre_main = 'Electronic', energy = 0.9 WHERE id = 4",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(
+            titles(
+                &c,
+                r#"{"all":[{"contains":{"title":"christmas"}},{"is":{"genre":"jazz"}},{"lt":{"energy":0.6}}]}"#,
+            ),
+            ["Christmas Jazz"]
+        );
+        assert_eq!(
+            titles(
+                &c,
+                r#"{"all":[{"is":{"genre":"electronic"}},{"contains":{"title":"remix"}},{"gt":{"energy":0.8}}]}"#,
+            ),
+            ["Electric Pulse (Remix)"]
+        );
+    }
+
+    #[test]
     fn limits() {
         let c = fixture("limit");
         assert_eq!(titles(&c, r#"{"all":[],"limit":2}"#).len(), 2);
