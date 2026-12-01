@@ -235,9 +235,15 @@ mod tests {
     fn vibe_columns_language_and_features() {
         let mut c = lib();
         let id = track(&mut c);
-        let pending = super::pending(&c, 4, 10).unwrap();
-        assert_eq!(pending, vec![(id, "A/1.mp3".to_string(), 200_000)]);
+        let queued = super::pending(&c, 4, 10).unwrap();
+        assert_eq!(queued, vec![(id, "A/1.mp3".to_string(), 200_000)]);
         store_b0(&c, id, &b0(Some(vibe(0.1))), 4).unwrap();
+        // A later analysis version puts an already analysed track back onto the low-priority
+        // queue. This lets a newly added B3 result (such as broad genre) reach old libraries.
+        assert_eq!(
+            pending(&c, 5, 10).unwrap(),
+            vec![(id, "A/1.mp3".to_string(), 200_000)]
+        );
         let row: (f64, String, i64) = c
             .query_row(
                 "SELECT vocal, lang, length(embedding) FROM track WHERE id = ?1",

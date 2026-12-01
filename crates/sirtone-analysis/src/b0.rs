@@ -12,8 +12,9 @@ use sirtone_core::error::{AppError, ErrorCode};
 use sirtone_core::ports::PcmDecoder;
 
 /// Bump when the B0 algorithm changes: tracks with an older version are analysed again.
-/// 2 — fingerprints (T3.2); 3 — tempo and key (B1, T3.7); 4 — tagger and vibe (B2/B3).
-pub const VERSION: i64 = 4;
+/// 2 — fingerprints (T3.2); 3 — tempo and key (B1, T3.7); 4 — tagger and vibe (B2/B3);
+/// 5 — B3's broad genre inference (D-181), including tracks analysed before it existed.
+pub const VERSION: i64 = 5;
 
 const SILENCE_DB: f32 = -60.0;
 const OVERVIEW: usize = 400;
