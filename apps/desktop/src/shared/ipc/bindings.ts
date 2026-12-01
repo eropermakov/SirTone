@@ -218,6 +218,11 @@ export const commands = {
 	 *  an implicit play or search event.
 	 */
 	searchDiscoveries: () => typedError<SearchDiscoveries, AppError>(__TAURI_INVOKE("search_discoveries")),
+	searchHistoryList: () => typedError<SearchHistoryItem[], AppError>(__TAURI_INVOKE("search_history_list")),
+	/**  Records only a committed search action; the UI must not call it from its typing debounce. */
+	searchHistoryRecord: (query: string) => typedError<null, AppError>(__TAURI_INVOKE("search_history_record", { query })),
+	searchHistoryRemove: (query: string) => typedError<null, AppError>(__TAURI_INVOKE("search_history_remove", { query })),
+	searchHistoryClear: () => typedError<null, AppError>(__TAURI_INVOKE("search_history_clear")),
 	perfHardware: () => __TAURI_INVOKE<HardwareInfo>("perf_hardware"),
 	trackFeedback: (track: number) => typedError<TrackFeedback, AppError>(__TAURI_INVOKE("track_feedback", { track })),
 	feedbackLike: (track: number, on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("feedback_like", { track, on })),
@@ -1079,6 +1084,12 @@ export type SearchDiscoveries = {
 	forgottenTracks: TrackItem[],
 	randomTrack: TrackItem | null,
 	albumOfDay: AlbumItem | null,
+};
+
+/**  One explicitly committed query, for the future history list. */
+export type SearchHistoryItem = {
+	query: string,
+	searchedAt: number | null,
 };
 
 export type SearchResults = {

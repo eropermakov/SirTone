@@ -69,6 +69,14 @@ pub struct SearchDiscoveries {
     pub album_of_day: Option<AlbumItem>,
 }
 
+/// One explicitly committed query, for the future history list.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHistoryItem {
+    pub query: String,
+    pub searched_at: f64,
+}
+
 fn lexicon() -> Option<&'static Lexicon> {
     static LEX: OnceLock<Option<Lexicon>> = OnceLock::new();
     LEX.get_or_init(|| {
@@ -202,6 +210,39 @@ pub fn search_discoveries(lib: State<'_, Library>) -> Result<SearchDiscoveries, 
             album_of_day,
         })
     })
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn search_history_list(lib: State<'_, Library>) -> Result<Vec<SearchHistoryItem>, AppError> {
+    lib.with_read(|c| {
+        Ok(sirtone_library::search::history_list(c)?
+            .into_iter()
+            .map(|h| SearchHistoryItem {
+                query: h.query,
+                searched_at: h.searched_at as f64,
+            })
+            .collect())
+    })
+}
+
+/// Records only a committed search action; the UI must not call it from its typing debounce.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn search_history_record(lib: State<'_, Library>, query: String) -> Result<(), AppError> {
+    lib.with_read(|c| sirtone_library::search::history_record(c, &query))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn search_history_remove(lib: State<'_, Library>, query: String) -> Result<(), AppError> {
+    lib.with_read(|c| sirtone_library::search::history_remove(c, &query))
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn search_history_clear(lib: State<'_, Library>) -> Result<(), AppError> {
+    lib.with_read(sirtone_library::search::history_clear)
 }
 
 #[tauri::command(async)]

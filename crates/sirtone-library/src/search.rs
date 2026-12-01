@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sirtone_core::text::norm;
 
 use crate::collection::{AlbumRow, ArtistRow, TRACK_COLS, track_row};
+use crate::db::now_ms;
 use crate::error::LibraryError;
 use crate::repo::{TrackId, TrackRow};
 use crate::search_text::{Form, forms, fts_query};
@@ -36,6 +37,68 @@ pub struct Results {
 
 const TRACKS: usize = 50;
 const GROUP: u32 = 8;
+const HISTORY_LIMIT: u32 = 10;
+
+/// One explicitly confirmed local search query. The visible spelling stays as the user entered
+/// it, while the normalised form is its unique key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryItem {
+    pub query: String,
+    pub searched_at: i64,
+}
+
+fn history_query(query: &str) -> Option<(String, String)> {
+    let visible: String = query.trim().chars().take(256).collect();
+    let normalized = norm(&visible)?.trim().to_owned();
+    (!normalized.is_empty()).then_some((visible, normalized))
+}
+
+/// Stores an explicit search action. Typing calls [`search`] only; it must use this function
+/// separately once the eventual UI decides the user has committed the query.
+pub fn history_record(conn: &Connection, query: &str) -> Result<(), LibraryError> {
+    let Some((visible, normalized)) = history_query(query) else {
+        return Ok(());
+    };
+    conn.execute(
+        "INSERT INTO search_history(query_norm, query, searched_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(query_norm) DO UPDATE SET query = excluded.query, searched_at = excluded.searched_at",
+        params![normalized, visible, now_ms()],
+    )?;
+    conn.execute(
+        "DELETE FROM search_history WHERE query_norm IN
+         (SELECT query_norm FROM search_history ORDER BY searched_at DESC, query_norm DESC LIMIT -1 OFFSET ?1)",
+        [HISTORY_LIMIT],
+    )?;
+    Ok(())
+}
+
+/// Recent explicit searches, newest first, capped to the product limit.
+pub fn history_list(conn: &Connection) -> Result<Vec<HistoryItem>, LibraryError> {
+    Ok(conn
+        .prepare_cached("SELECT query, searched_at FROM search_history ORDER BY searched_at DESC, query_norm DESC LIMIT ?1")?
+        .query_map([HISTORY_LIMIT], |r| {
+            Ok(HistoryItem { query: r.get(0)?, searched_at: r.get(1)? })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+/// Removes one history query by its normalised identity. Missing entries are already gone.
+pub fn history_remove(conn: &Connection, query: &str) -> Result<(), LibraryError> {
+    let Some((_, normalized)) = history_query(query) else {
+        return Ok(());
+    };
+    conn.execute(
+        "DELETE FROM search_history WHERE query_norm = ?1",
+        [normalized],
+    )?;
+    Ok(())
+}
+
+/// Clears only local search history, never listening data or recommendations.
+pub fn history_clear(conn: &Connection) -> Result<(), LibraryError> {
+    conn.execute("DELETE FROM search_history", [])?;
+    Ok(())
+}
 
 /// `LIKE` pattern pieces: `%`, `_` and `\` are literal.
 fn like_escape(s: &str) -> String {
@@ -512,5 +575,28 @@ mod tests {
         assert_eq!(suggest_artists(&c, "kina", 5).unwrap()[0].name, "Кино");
         assert!(suggest_artists(&c, "xyzzyq", 5).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_history_is_deduplicated_capped_and_clearable() {
+        let c = crate::db::open_in_memory().unwrap();
+        history_record(&c, "  Кино ").unwrap();
+        history_record(&c, "кино").unwrap();
+        assert_eq!(history_list(&c).unwrap().len(), 1);
+        for n in 0..12 {
+            history_record(&c, &format!("query {n}")).unwrap();
+        }
+        let history = history_list(&c).unwrap();
+        assert_eq!(history.len(), HISTORY_LIMIT as usize);
+        assert!(!history.iter().any(|h| h.query == "кино"));
+        history_remove(&c, "QUERY 11").unwrap();
+        assert!(
+            !history_list(&c)
+                .unwrap()
+                .iter()
+                .any(|h| h.query == "query 11")
+        );
+        history_clear(&c).unwrap();
+        assert!(history_list(&c).unwrap().is_empty());
     }
 }
