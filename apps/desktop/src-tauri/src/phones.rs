@@ -2,9 +2,10 @@
 //! the iPhone wizard — Apple ID login (password and 2FA through the form, never stored or logged),
 //! then signing and installing over the cable. Transfer (M6) and Wi-Fi (П4б) come later.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -235,6 +236,8 @@ pub struct PhoneHub {
     answers: Mutex<Option<tokio::sync::mpsc::UnboundedSender<TwoFactorAnswer>>>,
     login: tokio::sync::Mutex<()>,
     installing: Mutex<HashSet<String>>,
+    /// One cancellation flag per active transfer; completed package files stay for resume.
+    transfers: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl PhoneHub {
@@ -250,6 +253,7 @@ impl PhoneHub {
             answers: Mutex::new(None),
             login: tokio::sync::Mutex::new(()),
             installing: Mutex::new(HashSet::new()),
+            transfers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -332,6 +336,7 @@ fn app_error(e: &sirtone_devicelink::LinkError) -> AppError {
         "phone.install" | "phone.wifi_tunnel" | "phone.wifi_pair" | "phone.wifi_not_paired" => {
             ErrorCode::PhoneInstall
         }
+        "phone.cancelled" => ErrorCode::Cancelled,
         "phone.transfer" | "phone.app_not_installed" => ErrorCode::PhoneTransfer,
         // Not on the cable and not seen on Wi-Fi (screen off, another network): «телефон не виден».
         "phone.apple_service_missing"
@@ -793,11 +798,39 @@ pub async fn phone_send(
     {
         return Err(AppError::new(ErrorCode::DeviceBusy));
     }
-    let r = send(&app, &udid, &quality, parts, selection.as_ref(), &progress).await;
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut runs) = hub.transfers.lock() {
+        runs.insert(udid.clone(), Arc::clone(&cancel));
+    }
+    let r = send(
+        &app,
+        &udid,
+        &quality,
+        parts,
+        selection.as_ref(),
+        &progress,
+        &cancel,
+    )
+    .await;
+    if let Ok(mut runs) = hub.transfers.lock() {
+        runs.remove(&udid);
+    }
     if let Ok(mut s) = hub.installing.lock() {
         s.remove(&udid);
     }
     r
+}
+
+/// Stops the active transfer after the current I/O chunk. Already copied files and completed
+/// Opus copies remain in the package, so a later repeat resumes instead of starting over.
+#[tauri::command]
+#[specta::specta]
+pub fn phone_send_cancel(hub: State<'_, PhoneHub>, udid: String) {
+    if let Ok(runs) = hub.transfers.lock()
+        && let Some(cancel) = runs.get(&udid)
+    {
+        cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, specta::Type)]
@@ -993,9 +1026,15 @@ async fn send(
     chosen: SendParts,
     selection: Option<&PhoneSelection>,
     progress: &Channel<TransferProgress>,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<TransferDone, AppError> {
     use sirtone_devicelink::appfiles;
     use tauri::Manager as _;
+    let stopped = || cancel.load(Ordering::Relaxed);
+    let cancelled = || AppError::new(ErrorCode::Cancelled);
+    if stopped() {
+        return Err(cancelled());
+    }
     let lib = app.state::<crate::library::Library>();
     let root = lib
         .root()
@@ -1043,6 +1082,9 @@ async fn send(
         .await
         .unwrap_or(false);
     let _ = progress.send(TransferProgress { fraction: 0.02 });
+    if stopped() {
+        return Err(cancelled());
+    }
     let picked = match selection {
         Some(s) => {
             let (ids, names) = lib.with_read(|c| chosen_tracks(c, s))?;
@@ -1077,6 +1119,9 @@ async fn send(
             other => sirtone_library::LibraryError::Invalid(other.code().into()),
         })
     })?;
+    if stopped() {
+        return Err(cancelled());
+    }
     // Only what the phone lacks (D-152): its database decides; without one all is new.
     let (out2, db) = (out.clone(), phone_root.join(".sirtone").join("library.db"));
     let narrowed = tokio::task::spawn_blocking(move || -> Result<_, AppError> {
@@ -1096,6 +1141,9 @@ async fn send(
     })
     .await
     .map_err(|_| AppError::new(ErrorCode::Internal))??;
+    if stopped() {
+        return Err(cancelled());
+    }
     // The PC's pictures for the music that will be on the phone (D-172): the phone never goes
     // online for them. Best effort — the music goes even when a picture cannot be read.
     let db3 = phone_root.join(".sirtone").join("library.db");
@@ -1171,9 +1219,9 @@ async fn send(
                     .flatten()
             })
             .collect();
-        let (out2, prog) = (out.clone(), progress.clone());
+        let (out2, prog, cancel2) = (out.clone(), progress.clone(), Arc::clone(cancel));
         music = tokio::task::spawn_blocking(move || {
-            encode_package(&out2, music, jobs, level, &prog, 0.15, 0.45)
+            encode_package(&out2, music, jobs, level, &prog, 0.15, 0.45, &cancel2)
         })
         .await
         .map_err(|_| AppError::new(ErrorCode::Internal))??;
@@ -1195,7 +1243,7 @@ async fn send(
         });
     };
     let c = files
-        .send_package(&out, &summary.package_id, &music, &report)
+        .send_package_until(&out, &summary.package_id, &music, &report, cancel)
         .await
         .map_err(|e| app_error(&e))?;
     let _ = std::fs::remove_dir_all(&out);
@@ -1229,6 +1277,7 @@ fn encode_package(
     progress: &Channel<TransferProgress>,
     progress_start: f32,
     progress_span: f32,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<Vec<(PathBuf, String)>, AppError> {
     use rayon::prelude::*;
     use sirtone_audio::encode::{self, Tags};
@@ -1284,7 +1333,7 @@ fn encode_package(
         .num_threads(workers)
         .build()
         .map_err(|_| AppError::new(ErrorCode::Internal))?;
-    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancelled = Arc::clone(cancel);
     let completed = std::sync::atomic::AtomicUsize::new(0);
     let encoded = pool.install(|| {
         work.into_par_iter()
@@ -1304,6 +1353,9 @@ fn encode_package(
             })
             .collect::<Vec<_>>()
     });
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::new(ErrorCode::Cancelled));
+    }
     for (entry_index, src, file, copy_file, ok, size) in encoded {
         if ok {
             let entry = &mut manifest.tracks[entry_index];
@@ -1428,7 +1480,9 @@ mod copy_package_tests {
             let music = sirtone_sync::music_sources(&root, &out).unwrap();
             assert_eq!(music.len(), if round == 0 { 1 } else { 0 }, "round {round}");
             let jobs = music.iter().map(|_| None).collect();
-            let left = encode_package(&out, music, jobs, level, &progress, 0.15, 0.45).unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let left =
+                encode_package(&out, music, jobs, level, &progress, 0.15, 0.45, &cancel).unwrap();
             assert!(left.is_empty());
             let m = sirtone_transfer::Manifest::read(&out).unwrap();
             assert_eq!(m.tracks[0].copy.as_deref(), Some("economy"));

@@ -6,6 +6,7 @@ import {
   answerTwoFactor,
   appleLogin,
   errorCode,
+  cancelPhoneSend,
   installOnPhone,
   NO_SELECTION,
   type PhoneInfo,
@@ -57,6 +58,7 @@ type Step =
   | { k: "code"; ask: TwoFactorRequest; sent: boolean }
   | { k: "install"; fraction: number }
   | { k: "transfer"; fraction: number }
+  | { k: "cancelled" }
   | { k: "sent"; already: boolean; tracks: number }
   | { k: "failed"; error: ErrorCode }
   | { k: "devMode" }
@@ -144,6 +146,7 @@ export function PhoneWizard({
       .catch((e) => {
         if (!alive.current) return;
         const c = errorCode(e);
+        if (c === "Cancelled") return;
         setStep(c === "AppleSignedOut" ? { k: "login", error: c } : { k: "failed", error: c });
       })
       .finally(() => onBusy(false));
@@ -160,8 +163,18 @@ export function PhoneWizard({
       chosenMusic ? selection : null,
     )
       .then((d) => alive.current && setStep({ k: "sent", already: d.already, tracks: d.tracks }))
-      .catch((e) => alive.current && setStep({ k: "failed", error: errorCode(e) }))
+      .catch((e) => {
+        const code = errorCode(e);
+        if (alive.current && code !== "Cancelled") setStep({ k: "failed", error: code });
+      })
       .finally(() => onBusy(false));
+  };
+
+  const cancelTransfer = () => {
+    void cancelPhoneSend(phone.id).finally(() => {
+      if (alive.current) setStep({ k: "cancelled" });
+      onBusy(false);
+    });
   };
 
   const next = () => {
@@ -487,7 +500,23 @@ export function PhoneWizard({
             {t("phones.transferring.title")}
           </span>
           <TransferTimeline quality={quality} fraction={step.fraction} />
+          <div>
+            <Button variant="secondary" onClick={cancelTransfer}>
+              {t("phones.transferring.cancel")}
+            </Button>
+          </div>
         </div>
+      )}
+
+      {step.k === "cancelled" && (
+        <>
+          <p role="status" className="t-body text-text-secondary">
+            {t("phones.transferring.cancelled")}
+          </p>
+          <div>
+            <Button variant="primary" onClick={onClose}>{t("phones.wizard.done")}</Button>
+          </div>
+        </>
       )}
 
       {step.k === "sent" && (

@@ -56,6 +56,9 @@ pub enum PhoneState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LinkError {
+    /// The person stopped a library transfer. Completed files remain in the app inbox for resume.
+    #[error("transfer cancelled")]
+    Cancelled,
     /// Windows has no Apple Mobile Device service: wizard step 2 (install the Apple component).
     #[error("apple mobile device service unavailable: {0}")]
     AppleServiceMissing(String),
@@ -72,6 +75,7 @@ pub enum LinkError {
 impl LinkError {
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Cancelled => "phone.cancelled",
             Self::AppleServiceMissing(_) => "phone.apple_service_missing",
             Self::Device(_) => "phone.device",
             Self::Apple(code, _) => code,

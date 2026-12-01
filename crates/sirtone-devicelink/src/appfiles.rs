@@ -12,6 +12,7 @@
 //! names every file and its size, `sirtone-transfer`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use idevice::afc::AfcClient;
@@ -266,6 +267,17 @@ impl AppFiles {
         remote: &str,
         progress: &(dyn Fn(u64, u64) + Send + Sync),
     ) -> Result<Copied, LinkError> {
+        self.push_files_until(files, remote, progress, None).await
+    }
+
+    async fn push_files_until(
+        &mut self,
+        files: &[(PathBuf, String)],
+        remote: &str,
+        progress: &(dyn Fn(u64, u64) + Send + Sync),
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Copied, LinkError> {
+        let stopped = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
         let sized: Vec<(&PathBuf, &String, u64)> = files
             .iter()
             .filter_map(|(l, r)| std::fs::metadata(l).ok().map(|m| (l, r, m.len())))
@@ -279,6 +291,9 @@ impl AppFiles {
         let mut made = std::collections::HashSet::new();
         let io = |e: std::io::Error| LinkError::Apple("phone.transfer", e.to_string());
         for (local, rel, len) in sized {
+            if stopped() {
+                return Err(LinkError::Cancelled);
+            }
             let path = format!("{remote}/{rel}");
             if self.size(&path).await == Some(len) {
                 c.skipped += 1;
@@ -302,6 +317,10 @@ impl AppFiles {
                 .map_err(afc_err)?;
             let mut buf = vec![0u8; CHUNK];
             loop {
+                if stopped() {
+                    let _ = f.close().await;
+                    return Err(LinkError::Cancelled);
+                }
                 let n = src.read(&mut buf).await.map_err(io)?;
                 if n == 0 {
                     break;
@@ -454,6 +473,39 @@ impl AppFiles {
             .collect::<Vec<_>>();
         files.extend_from_slice(extra);
         let c = self.push_files(&files, &remote, progress).await?;
+        self.write(&format!("{remote}/{COMPLETE}"), b"1").await?;
+        Ok(c)
+    }
+
+    /// As [`Self::send_package`], but stops between chunks when requested. It intentionally does
+    /// not write `.complete`, so the iPhone ignores the partial package and the next run resumes.
+    pub async fn send_package_until(
+        &mut self,
+        package_dir: &Path,
+        package_id: &str,
+        extra: &[(PathBuf, String)],
+        progress: &(dyn Fn(u64, u64) + Send + Sync),
+        cancel: &AtomicBool,
+    ) -> Result<Copied, LinkError> {
+        let remote = format!("{INBOX}/{}", package_folder(package_id));
+        let mut files = local_files(package_dir)
+            .map_err(|e| LinkError::Apple("phone.transfer", e.to_string()))?
+            .into_iter()
+            .map(|(rel, _)| {
+                (
+                    rel.split('/')
+                        .fold(package_dir.to_path_buf(), |p, s| p.join(s)),
+                    rel,
+                )
+            })
+            .collect::<Vec<_>>();
+        files.extend_from_slice(extra);
+        let c = self
+            .push_files_until(&files, &remote, progress, Some(cancel))
+            .await?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(LinkError::Cancelled);
+        }
         self.write(&format!("{remote}/{COMPLETE}"), b"1").await?;
         Ok(c)
     }

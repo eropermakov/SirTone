@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { SelectionSize } from "@/shared/ipc/bindings";
 import {
   errorCode,
+  cancelPhoneSend,
   NO_SELECTION,
   type PhoneInfo,
   type PhoneSelection,
@@ -58,6 +59,7 @@ type Run =
   | { k: "idle" }
   | { k: "sending"; fraction: number }
   | { k: "done"; tracks: number; already: boolean }
+  | { k: "cancelled" }
   | { k: "failed"; code: string };
 
 function ToPhoneDialog({ what }: { what: ToPhoneWhat }) {
@@ -105,7 +107,14 @@ function ToPhoneDialog({ what }: { what: ToPhoneWhat }) {
       selection,
     )
       .then((d) => alive.current && setRun({ k: "done", tracks: d.tracks, already: d.already }))
-      .catch((e) => alive.current && setRun({ k: "failed", code: errorCode(e) }));
+      .catch((e) => {
+        const code = errorCode(e);
+        if (alive.current && code !== "Cancelled") setRun({ k: "failed", code });
+      });
+  };
+  const cancel = () => {
+    if (!phone) return;
+    void cancelPhoneSend(phone).finally(() => alive.current && setRun({ k: "cancelled" }));
   };
   const bytes =
     size === null
@@ -196,14 +205,21 @@ function ToPhoneDialog({ what }: { what: ToPhoneWhat }) {
               : t("phones.send.doneCount", { count: run.tracks })}
           </p>
         )}
+        {run.k === "cancelled" && (
+          <p role="status" className="t-body text-text-secondary">
+            {t("phones.transferring.cancelled")}
+          </p>
+        )}
         {run.k === "failed" && (
           <p role="alert" className="t-body text-text-secondary">
             {t(`phones.errors.${run.code}`, { defaultValue: t("phones.errors.Internal") })}
           </p>
         )}
         <div className="flex justify-end gap-3">
-          {run.k === "done" || (phones !== null && phones.length === 0) ? (
+          {run.k === "done" || run.k === "cancelled" || (phones !== null && phones.length === 0) ? (
             <Button onClick={() => set(null)}>{t("phones.wizard.done")}</Button>
+          ) : sending ? (
+            <Button variant="secondary" onClick={cancel}>{t("phones.transferring.cancel")}</Button>
           ) : (
             <Button disabled={!phone || sending || size?.tracks === 0} onClick={start}>
               {sending ? t("phones.transferring.title") : t("phones.toPhone.start")}

@@ -109,6 +109,11 @@ export const commands = {
 	tracks: number[],
 } | null, progress: Channel<TransferProgress>) => typedError<TransferDone, AppError>(__TAURI_INVOKE("phone_send", { udid, quality, parts, selection, progress })),
 	/**
+	 *  Stops the active transfer after the current I/O chunk. Already copied files and completed
+	 *  Opus copies remain in the package, so a later repeat resumes instead of starting over.
+	 */
+	phoneSendCancel: (udid: string) => __TAURI_INVOKE<void>("phone_send_cancel", { udid }),
+	/**
 	 *  «Забрать с телефона» (MR §6.2, FR-HUB-003): the phone's library database is read over the
 	 *  cable or Wi-Fi, its package is written on the PC, only the music this PC does not have is
 	 *  fetched, then the package is applied like any other (new music — ordinary import; plays,

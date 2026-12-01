@@ -113,6 +113,11 @@ export async function sendToPhone(
   return unwrap(await commands.phoneSend(udid, quality, parts, selection, progress));
 }
 
+/** Stops a current send; completed files remain on the phone and the same selection resumes. */
+export function cancelPhoneSend(udid: string): Promise<void> {
+  return commands.phoneSendCancel(udid);
+}
+
 /** The «Выбранная» picker's lists: artists, albums, genres, playlists (D-152). */
 export async function pickLists(): Promise<PickLists> {
   return unwrap(await commands.phonePickLists());
