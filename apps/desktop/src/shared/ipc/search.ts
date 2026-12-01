@@ -1,7 +1,11 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { commands, type SearchResults } from "./bindings";
+import {
+  commands,
+  type SearchDiscoveries,
+  type SearchResults,
+} from "./bindings";
 
-export type { SearchResults };
+export type { SearchDiscoveries, SearchResults };
 
 const EMPTY: SearchResults = {
   best: null,
@@ -17,6 +21,14 @@ const EMPTY: SearchResults = {
 export const search = async (query: string): Promise<SearchResults> => {
   if (!isTauri()) return EMPTY;
   const r = await commands.librarySearch(query);
+  if (r.status === "error") throw r.error;
+  return r.data;
+};
+
+/** Local shelves for a future empty-search layout; no visual policy is encoded here. */
+export const discoveries = async (): Promise<SearchDiscoveries | null> => {
+  if (!isTauri()) return null;
+  const r = await commands.searchDiscoveries();
   if (r.status === "error") throw r.error;
   return r.data;
 };

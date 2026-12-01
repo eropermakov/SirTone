@@ -10,6 +10,7 @@ use sirtone_core::error::AppError;
 use sirtone_library::collection::{AlbumRow, ArtistRow};
 use sirtone_library::search::{self, Best};
 use sirtone_library::semantic::{Facet, Lexicon, rules_json};
+use sirtone_wave::engine::Config;
 use tauri::State;
 
 use crate::library::{AlbumItem, ArtistItem, Library, TrackItem, track_item};
@@ -55,6 +56,17 @@ pub struct SearchResults {
     pub vibe: Option<VibeHit>,
     /// Nothing found: the library's closest artists.
     pub suggestions: Vec<ArtistItem>,
+}
+
+/// Local shelves for an empty search (FR-SRCH-006).  The UI deliberately has no opinion here
+/// yet: it receives data only, so its visual order and controls can be agreed with the owner.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchDiscoveries {
+    pub recent_albums: Vec<AlbumItem>,
+    pub forgotten_tracks: Vec<TrackItem>,
+    pub random_track: Option<TrackItem>,
+    pub album_of_day: Option<AlbumItem>,
 }
 
 fn lexicon() -> Option<&'static Lexicon> {
@@ -125,6 +137,71 @@ fn album(a: AlbumRow) -> AlbumItem {
         added_at: a.added_at as f64,
         art: sirtone_library::art::UNKNOWN_GENRE << 4,
     }
+}
+
+fn albums_with_art(
+    c: &rusqlite::Connection,
+    albums: Vec<AlbumRow>,
+) -> Result<Vec<AlbumItem>, sirtone_library::LibraryError> {
+    let ids: Vec<i64> = albums
+        .iter()
+        .filter(|a| a.cover.is_none())
+        .map(|a| a.id)
+        .collect();
+    let hints = sirtone_library::art::album_hints(c, &ids)?;
+    Ok(albums
+        .into_iter()
+        .map(|a| AlbumItem {
+            art: hints
+                .get(&a.id)
+                .copied()
+                .unwrap_or(sirtone_library::art::UNKNOWN_GENRE << 4),
+            id: a.id as u32,
+            title: a.title,
+            artist: a.artist,
+            year: a.year,
+            tracks: a.tracks,
+            cover: a.cover,
+            added_at: a.added_at as f64,
+        })
+        .collect())
+}
+
+/// Data for the blank-search shelves.  It remains a single read transaction and does not record
+/// an implicit play or search event.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn search_discoveries(lib: State<'_, Library>) -> Result<SearchDiscoveries, AppError> {
+    let config = Config::builtin()
+        .map_err(|e| AppError::new(sirtone_core::error::ErrorCode::Internal).with_details(e))?;
+    let now = sirtone_library::db::now_ms();
+    lib.with_read(|c| {
+        let uid = sirtone_library::db::meta(c, "library_uid")?.unwrap_or_default();
+        let recent = sirtone_library::discovery::recent_albums(c, 12)?;
+        let album_of_day = sirtone_library::discovery::album_of_day(c, &uid, now)?;
+        let random_track = sirtone_library::discovery::random_track(c, &uid, now)?;
+        let forgotten = sirtone_library::stats::forgotten(
+            c,
+            now,
+            config.engine.familiarity.forgotten_days,
+            config.engine.familiarity.forgotten_plays,
+            20,
+        )?;
+        let mut albums = recent;
+        let album_of_day_index = album_of_day.map(|a| {
+            let index = albums.len();
+            albums.push(a);
+            index
+        });
+        let mut albums = albums_with_art(c, albums)?;
+        let album_of_day = album_of_day_index.map(|i| albums.remove(i));
+        Ok(SearchDiscoveries {
+            recent_albums: albums,
+            forgotten_tracks: forgotten.into_iter().map(track_item).collect(),
+            random_track: random_track.map(track_item),
+            album_of_day,
+        })
+    })
 }
 
 #[tauri::command(async)]

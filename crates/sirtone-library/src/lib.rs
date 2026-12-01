@@ -9,6 +9,7 @@ pub mod continuation;
 pub mod copies;
 pub mod covers;
 pub mod db;
+pub mod discovery;
 pub mod duplicates;
 pub mod error;
 pub mod feedback;

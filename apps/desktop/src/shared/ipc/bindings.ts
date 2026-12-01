@@ -213,6 +213,11 @@ export const commands = {
 	/**  «Сохранить как обычный»: a manual playlist with the smart playlist's current tracks. */
 	smartSaveAsManual: (id: number, name: string) => typedError<number, AppError>(__TAURI_INVOKE("smart_save_as_manual", { id, name })),
 	librarySearch: (query: string) => typedError<SearchResults, AppError>(__TAURI_INVOKE("library_search", { query })),
+	/**
+	 *  Data for the blank-search shelves.  It remains a single read transaction and does not record
+	 *  an implicit play or search event.
+	 */
+	searchDiscoveries: () => typedError<SearchDiscoveries, AppError>(__TAURI_INVOKE("search_discoveries")),
 	perfHardware: () => __TAURI_INVOKE<HardwareInfo>("perf_hardware"),
 	trackFeedback: (track: number) => typedError<TrackFeedback, AppError>(__TAURI_INVOKE("track_feedback", { track })),
 	feedbackLike: (track: number, on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("feedback_like", { track, on })),
@@ -1063,6 +1068,17 @@ export type ReportExport = {
 	reportId: string,
 	path: string,
 	truncated: boolean,
+};
+
+/**
+ *  Local shelves for an empty search (FR-SRCH-006).  The UI deliberately has no opinion here
+ *  yet: it receives data only, so its visual order and controls can be agreed with the owner.
+ */
+export type SearchDiscoveries = {
+	recentAlbums: AlbumItem[],
+	forgottenTracks: TrackItem[],
+	randomTrack: TrackItem | null,
+	albumOfDay: AlbumItem | null,
 };
 
 export type SearchResults = {

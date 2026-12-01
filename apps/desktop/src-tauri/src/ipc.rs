@@ -123,6 +123,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             playlists::smart_refresh,
             playlists::smart_save_as_manual,
             search::library_search,
+            search::search_discoveries,
             perf::perf_hardware,
             feedback::track_feedback,
             feedback::feedback_like,
