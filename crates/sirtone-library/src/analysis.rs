@@ -121,6 +121,20 @@ pub fn store_features(
     Ok(())
 }
 
+/// Adds the model's broad genre only when there is no more trustworthy value from tags, online
+/// recognition or the user.  Updating the FTS row keeps genre search correct immediately.
+pub fn infer_genre(conn: &Connection, track: TrackId, genre: &str) -> Result<bool, LibraryError> {
+    let changed = conn.execute(
+        "UPDATE track SET genre_main = ?2 WHERE id = ?1
+         AND (genre_main IS NULL OR trim(genre_main) = '')",
+        params![track, genre],
+    )?;
+    if changed > 0 {
+        crate::repo::search_reindex(conn, track)?;
+    }
+    Ok(changed > 0)
+}
+
 /// A file that cannot be analysed is not retried at this version (it stays playable).
 pub fn mark_failed(conn: &Connection, track: TrackId, version: i64) -> Result<(), LibraryError> {
     conn.execute(
@@ -138,7 +152,11 @@ mod tests {
     use sirtone_core::analysis::Vibe;
 
     fn lib() -> Connection {
-        let root = std::env::temp_dir().join(format!("sirtone-an-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "sirtone-an-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         open(&root.join(".sirtone/library.db"), crate::Medium::Fixed).unwrap()
@@ -261,5 +279,33 @@ mod tests {
             .unwrap();
         assert_eq!((len, aff, kw, bits), (128, vec![1], 3, 0b10));
         assert!((conf - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn inferred_genre_fills_only_empty_tag_and_reindexes() {
+        let mut c = lib();
+        let id = track(&mut c);
+        assert!(infer_genre(&c, id, "Электроника").unwrap());
+        let genre: String = c
+            .query_row("SELECT genre_main FROM track WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(genre, "Электроника");
+        let indexed: i64 = c
+            .query_row(
+                "SELECT count(*) FROM search_fts WHERE search_fts MATCH 'электроника'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed, 1);
+        assert!(!infer_genre(&c, id, "Рок / метал").unwrap());
+        let genre: String = c
+            .query_row("SELECT genre_main FROM track WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(genre, "Электроника");
     }
 }

@@ -109,7 +109,11 @@ impl Deep {
             v.conf,
             self.vibe.mood_bits(&x),
             &json,
-        )
+        )?;
+        if let Some(genre) = self.rules.inferred_genre(v) {
+            sirtone_library::analysis::infer_genre(c, track, genre)?;
+        }
+        Ok(())
     }
 }
 

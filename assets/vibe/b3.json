@@ -241,6 +241,12 @@
       }
     ]
   },
+  "genre_inference": {
+    "_note": "Only fills an empty stored genre. Shares come from the six B3 groups; the winner must be both strong and clearly ahead of the runner-up.",
+    "labels": ["Поп / танцевальная", "Рок / метал", "Электроника", "Хип-хоп / R&B", "Классика / джаз / эмбиент", "Фолк / другое"],
+    "min_share": 0.72,
+    "min_margin": 0.18
+  },
   "brightness": {
     "_note": "Spectral centroid (§4.1 №10): log2(centroid / lo_hz) / log2(hi_hz / lo_hz), clamped.",
     "lo_hz": 1000,

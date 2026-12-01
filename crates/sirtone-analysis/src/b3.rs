@@ -52,11 +52,19 @@ struct ConfJson {
 }
 
 #[derive(Deserialize)]
+struct GenreInferenceJson {
+    labels: Vec<String>,
+    min_share: f32,
+    min_margin: f32,
+}
+
+#[derive(Deserialize)]
 struct RulesJson {
     schema: String,
     scalars: HashMap<String, ScalarJson>,
     moods: GroupsJson,
     genres: GroupsJson,
+    genre_inference: GenreInferenceJson,
     brightness: BrightJson,
     instrumental_below: f32,
     conf: ConfJson,
@@ -86,6 +94,9 @@ pub struct Rules {
     moods: [Weights; 8],
     mood_floor: f32,
     genres: [Weights; 6],
+    genre_labels: [String; 6],
+    genre_min_share: f32,
+    genre_min_margin: f32,
     bright: (f32, f32),
     instrumental_below: f32,
     conf: (f32, f32),
@@ -150,6 +161,18 @@ impl Rules {
         let genres: [Weights; 6] = groups(&r.genres)?
             .try_into()
             .map_err(|_| B3Error::Invalid("genres: 6 groups"))?;
+        let genre_labels: [String; 6] = r
+            .genre_inference
+            .labels
+            .try_into()
+            .map_err(|_| B3Error::Invalid("genre_inference.labels: 6 groups"))?;
+        if !r.genre_inference.min_share.is_finite()
+            || !r.genre_inference.min_margin.is_finite()
+            || !(0.0..=1.0).contains(&r.genre_inference.min_share)
+            || !(0.0..=1.0).contains(&r.genre_inference.min_margin)
+        {
+            return Err(B3Error::Invalid("genre_inference thresholds"));
+        }
         if r.brightness.lo_hz <= 0.0 || r.brightness.hi_hz <= r.brightness.lo_hz {
             return Err(B3Error::Invalid("brightness"));
         }
@@ -166,6 +189,9 @@ impl Rules {
             moods,
             mood_floor: r.moods.floor.max(1e-6),
             genres,
+            genre_labels,
+            genre_min_share: r.genre_inference.min_share,
+            genre_min_margin: r.genre_inference.min_margin,
             bright: (r.brightness.lo_hz, r.brightness.hi_hz),
             instrumental_below: r.instrumental_below,
             conf: (r.conf.two_windows, r.conf.one_window),
@@ -219,6 +245,25 @@ impl Rules {
                 self.conf.1
             },
         }
+    }
+
+    /// Controlled broad genre for an otherwise untagged track. The stored tag is deliberately
+    /// withheld unless the leading AudioSet group is both strong and distinct from its runner-up.
+    pub fn inferred_genre<'a>(&'a self, vibe: &Vibe) -> Option<&'a str> {
+        let (top, &share) = vibe
+            .genres
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))?;
+        let second = vibe
+            .genres
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != top)
+            .map(|(_, &v)| v)
+            .fold(0.0_f32, f32::max);
+        (share >= self.genre_min_share && share - second >= self.genre_min_margin)
+            .then(|| self.genre_labels[top].as_str())
     }
 }
 
@@ -284,6 +329,8 @@ mod tests {
             metal.genres.iter().copied().fold(0.0, f32::max),
             metal.genres[1]
         );
+        assert_eq!(r.inferred_genre(&metal), Some("Рок / метал"));
+        assert_eq!(r.inferred_genre(&lullaby), None);
         assert!((metal.genres.iter().sum::<f32>() - 1.0).abs() < 1e-4);
         // Lullaby: «спокойное» and «нежное» lead.
         assert!(lullaby.moods[2] > 0.5 && lullaby.moods[5] > 0.5 && lullaby.moods[4] < 0.1);
