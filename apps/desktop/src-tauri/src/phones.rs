@@ -1226,6 +1226,16 @@ async fn send(
         .await
         .map_err(|_| AppError::new(ErrorCode::Internal))??;
     }
+    // The early check above gives an immediate answer. Check again once every generated file is
+    // real: duration × bitrate cannot include the manifest, covers or encoder/container overhead.
+    if let Some(free) = files.free_bytes().await {
+        let already = files.already_sent(&summary.package_id).await;
+        let exact = appfiles::package_bytes(&out, &music)
+            .map_err(|e| AppError::new(ErrorCode::PhoneTransfer).with_details(e.to_string()))?;
+        if !appfiles::fits(free, exact, already) {
+            return Err(AppError::new(ErrorCode::PhoneNoSpace));
+        }
+    }
     // With copies the first half of the bar was the encoding.
     let (from, span) = if level.is_some() {
         (0.6, 0.4)

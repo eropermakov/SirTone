@@ -158,6 +158,21 @@ fn local_files(dir: &Path) -> std::io::Result<Vec<(String, u64)>> {
     Ok(out)
 }
 
+/// Size that a package will occupy in the inbox, before the final `.complete` marker. Sources
+/// which disappeared since preparation are ignored, just as [`AppFiles::push_files_until`] does.
+/// This is calculated after optional encoding, so it includes actual copies, covers and manifest.
+pub fn package_bytes(package_dir: &Path, extra: &[(PathBuf, String)]) -> std::io::Result<u64> {
+    let package = local_files(package_dir)?
+        .into_iter()
+        .map(|(_, bytes)| bytes)
+        .sum::<u64>();
+    let extra = extra
+        .iter()
+        .filter_map(|(path, _)| std::fs::metadata(path).ok().map(|metadata| metadata.len()))
+        .sum::<u64>();
+    Ok(package.saturating_add(extra))
+}
+
 /// A package folder name on the phone: the package id without path-hostile characters.
 pub fn package_folder(package_id: &str) -> String {
     package_id
@@ -567,5 +582,30 @@ mod tests {
                 ("manifest.json".to_string(), 2)
             ]
         );
+    }
+
+    #[test]
+    fn counts_finished_package_and_readable_extra_files() {
+        let dir =
+            std::env::temp_dir().join(format!("sirtone-package-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Music")).unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{}").unwrap();
+        std::fs::write(dir.join("Music/copy.opus"), b"12345").unwrap();
+        let original = dir.with_extension("source.flac");
+        std::fs::write(&original, b"1234567").unwrap();
+        assert_eq!(
+            package_bytes(
+                &dir,
+                &[
+                    (original.clone(), "Music/original.flac".to_string()),
+                    (dir.join("gone.flac"), "Music/gone.flac".to_string()),
+                ],
+            )
+            .unwrap(),
+            14
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&original);
     }
 }
