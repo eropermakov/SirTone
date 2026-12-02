@@ -17,7 +17,9 @@ param(
     [switch]$Ci,
     # Code signing (T6.7, OWN-05): the thumbprint of a code-signing certificate in the Windows
     # store (CurrentUser\My). Empty — unsigned, as before (SmartScreen may warn).
-    [string]$CertThumbprint = ''
+    [string]$CertThumbprint = '',
+    # Beta candidates must never move installed stable copies to a test channel.
+    [ValidateSet('beta', 'stable')][string]$Channel = 'beta'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -29,6 +31,9 @@ $conf = Get-Content (Join-Path $root 'apps\desktop\src-tauri\tauri.conf.json') -
 $version = $conf.version
 $tag = "v$version-proto.$Proto"
 Write-Host "release $tag"
+$channelAsset = if ($Channel -eq 'stable') { 'update-channel' } else { 'update-channel-beta' }
+$manifestName = if ($Channel -eq 'stable') { 'latest.json' } else { 'beta-latest.json' }
+$channelEndpoint = "https://github.com/$Repo/releases/download/$channelAsset/$manifestName"
 
 if (git -C $root status --porcelain) { throw 'working tree is not clean' }
 $head = (git -C $root rev-parse HEAD).Trim()
@@ -49,19 +54,19 @@ if ($Ci) {
 # 1. Signed build: the bundler writes SirTone_<v>_x64-setup.exe and its .sig.
 $env:TAURI_SIGNING_PRIVATE_KEY = $key
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
-$env:SIRTONE_RELEASE_CHANNEL = 'stable'
+$env:SIRTONE_RELEASE_CHANNEL = $Channel
 $env:SIRTONE_BUILD_COMMIT = $head.Substring(0, 12)
-$buildArgs = @()
+$releaseConfig = [ordered]@{ plugins = [ordered]@{ updater = [ordered]@{ endpoints = @($channelEndpoint) } } }
 if ($CertThumbprint) {
-    $sign = Join-Path $env:TEMP 'sirtone-sign.json'
-    $signConf = [ordered]@{ bundle = [ordered]@{ windows = [ordered]@{
+    $releaseConfig.bundle = [ordered]@{ windows = [ordered]@{
         certificateThumbprint = $CertThumbprint
         digestAlgorithm       = 'sha256'
         timestampUrl          = 'http://timestamp.digicert.com'
-    } } }
-    [IO.File]::WriteAllText($sign, ($signConf | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
-    $buildArgs = @('--config', $sign)
+    } }
 }
+$releaseConfigFile = Join-Path $env:TEMP 'sirtone-release-config.json'
+[IO.File]::WriteAllText($releaseConfigFile, ($releaseConfig | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+$buildArgs = @('--config', $releaseConfigFile)
 Push-Location (Join-Path $root 'apps\desktop')
 try { pnpm tauri build @buildArgs; Must 'tauri build' } finally { Pop-Location }
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
@@ -97,7 +102,7 @@ git -C $root push -q origin $tag; Must 'git push tag'
 gh release create $tag $exe $sig $portable --repo $Repo --prerelease --title "Сиртон $version — прототип $Proto" --notes-file $notesFile --verify-tag
 Must 'gh release create'
 
-# 3. The update channel: one fixed release whose latest.json points at this installer.
+# 3. The update channel: beta and stable are independent, so beta never updates stable copies.
 $url = "https://github.com/$Repo/releases/download/$tag/SirTone_${version}_x64-setup.exe"
 $latest = [ordered]@{
     version   = $version
@@ -107,15 +112,16 @@ $latest = [ordered]@{
         'windows-x86_64' = [ordered]@{ signature = (Get-Content $sig -Raw).Trim(); url = $url }
     }
 }
-$latestFile = Join-Path $env:TEMP 'latest.json'
+$latestFile = Join-Path $env:TEMP $manifestName
 [IO.File]::WriteAllText($latestFile, ($latest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 # cmd /c: Windows PowerShell 5.1 turns a native command's stderr into a terminating error.
-cmd /c "gh release view update-channel --repo $Repo >nul 2>&1"
+cmd /c "gh release view $channelAsset --repo $Repo >nul 2>&1"
 if ($LASTEXITCODE -ne 0) {
-    gh release create update-channel --repo $Repo --prerelease --title 'Канал обновлений' --notes 'Служебный релиз: latest.json для автообновления установленных копий (D-76). Не удалять.' --target $head
+    $channelTitle = if ($Channel -eq 'stable') { 'Канал обновлений' } else { 'Beta-канал обновлений' }
+    gh release create $channelAsset --repo $Repo --prerelease --title $channelTitle --notes "Служебный $Channel-канал: $manifestName для автообновления. Не удалять." --target $head
     Must 'gh release create update-channel'
 }
-gh release upload update-channel $latestFile --repo $Repo --clobber; Must 'upload latest.json'
+gh release upload $channelAsset $latestFile --repo $Repo --clobber; Must "upload $manifestName"
 
 # 4. A copy on the owner's desktop (a local release only).
 if (-not $Ci) {
@@ -124,4 +130,4 @@ if (-not $Ci) {
 }
 
 Write-Host "published $tag  sha256 $sha"
-Write-Host "update channel -> $url"
+Write-Host "$Channel update channel -> $url"
