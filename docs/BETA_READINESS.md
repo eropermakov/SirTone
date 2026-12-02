@@ -4,7 +4,7 @@
 
 ## Итог
 
-**NOT READY.** Публичная бета заблокирована до решения единственного оставшегося Rust advisory (`chrono` в iPhone signing-цепочке), ручной iPhone-проверки и развёртывания production Feedback API. Выпуск, тег и push в рамках этой проверки не выполнялись.
+**CONDITIONALLY READY для ограниченного beta-тестирования.** Автоматические quality gates, Windows- и iPhoneOS-сборки проходят; beta candidates публикуются как prerelease. Публичный стабильный выпуск всё ещё заблокирован до развёртывания production Feedback API, ручной приёмки Windows/iPhone и Windows Authenticode-подписи.
 
 ## Подтверждено
 
@@ -24,18 +24,17 @@
 - Физическая проверка подключённого iPhone обнаружила регрессию в предрейлизном Windows-хабе: AFC корректно сообщает 22 338 MB свободного места, но preflight ошибочно требовал почти двойной размер входящего пакета. Коммит `46d8afa` учитывает фактически недостающую часть пакета и 256 MB reserve: импорт на iOS перемещает файл в библиотеку внутри одного container, не создавая вторую полную копию. Подготовка manifest и экономная перекодировка теперь публикуют ограниченный прогресс вместо неподвижных 2 %. `cargo test -p sirtone-sync -p sirtone-devicelink -p sirtone-app` прошёл: 73 tests; это не заменяет повторную пользовательскую передачу музыки после установки нового Windows-кандидата.
 - На 2026-11-25 полноценный `pnpm tauri build --bundles nsis` собрал новый Windows installer после исправления передачи: `SirTone_0.2.7_x64-setup.exe` (37 562 018 bytes), SHA-256 `95C35209972430D4C090A82B95495C0C5C8CC0A99E7DB4D5EEE5329926B72020`. NSIS bundle собран, но он **NotSigned**: Tauri не создал updater signature без `TAURI_SIGNING_PRIVATE_KEY`. Технический `cargo build` executable не является распространяемым артефактом: он не упаковывает frontend и может открыть `devUrl` (`localhost`); для проверки используется только Tauri bundle/installer.
 - На 2026-12-02 актуальная `pnpm tauri build --no-bundle` успешно собрала production `target/release/sirtone-app.exe` (94 377 472 bytes) после правок поиска, «Волны» и диагностики визуализации. Эта проверка не устанавливала приложение, не открывала живую медиатеку и не заменяет подписанный NSIS-кандидат.
-- Повторный финальный набор на 2026-11-25 после `46d8afa` и lint-clean vendor metadata: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace --no-tests=warn` — 419 passed, 8 skipped; wave p95 5,84 ms / 15 ms; `pnpm lint`, typecheck, Vitest (147) + Feedback API (15) и Playwright (52) прошли. `cargo deny check advisories` намеренно остаётся единственным автоматическим FAIL по `chrono`, приведённым ниже.
-- `cargo deny check licenses bans sources` проходит (есть предупреждения о дублирующихся версиях в iPhone-цепочке). Проверка advisories намеренно не подавлена: после устранения ZIP цепочки она блокирует выпуск только по отдельному upstream advisory `chrono` ниже.
-- `pnpm audit --prod` не находит известных уязвимостей production Node-зависимостей; этот результат не отменяет отдельный блокер Rust/iPhone advisory.
+- Финальный набор на 2026-12-02: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run --workspace --no-tests=warn` — 425 passed, 8 skipped; `pnpm lint`, typecheck, Vitest (152) + Feedback API (15), Playwright (53) и iPhoneOS production build прошли. Wave benchmark предыдущего прогона остаётся в бюджете: p95 5,84 ms / 15 ms.
+- `cargo deny check licenses bans sources` проходит (есть предупреждения о дублирующихся версиях в iPhone-цепочке). На 2026-12-02 `cargo deny check advisories` также проходит без подавления advisory: прежний блокер `chrono` больше не присутствует в текущем lockfile.
+- `pnpm audit --prod` не находит известных уязвимостей production Node-зависимостей.
 - Регенерация `THIRD_PARTY_NOTICES.txt` и `assets/legal/notices.json` согласована с lockfile; проверка генератора и `git diff --check` проходят. Wave benchmark укладывается в бюджет: p95 5,40 ms при лимите 15 ms на 50 000 треков.
 - CI без секретов добавлен в `.github/workflows/ci.yml`: он запускает quality gates только на pull request и вручную, не расходуя Windows minutes на каждый push. Отдельный `.github/workflows/ios.yml` готовит Rust XCFramework/Swift bindings и собирает iOS Simulator на затронутых PR либо вручную — без Apple ID, подписи, IPA или публикации. Release workflow остаётся выключенным до действия владельца, но закрепляет Rust 1.99, запускает полный набор quality gates перед релизом и работает с detached checkout GitHub Actions. Старый pending workflow больше не срабатывает автоматически по тегу.
 
 ## Блокеры
 
-1. `cargo deny check advisories` не проходит только по RUSTSEC-2026-0543: неподдерживаемый `chrono` в транзитивной iPhone signing-цепочке (`isideload`/`apple-codesign`/`idevice`). У advisory нет безопасной версии обновления; это не подавлено. Закреплённые source-only forks в `third_party/` уже устранили ZIP 2.6.1/8.6.0 и RUSTSEC-2026-0545/0546/0547/0548, но не заменяют `chrono`.
-2. Production Feedback API не развёрнут: нет домена/HTTPS endpoint, настроенного persistent audit path/salt и SMTP credential в secret manager. Локальный тест не доказывает доставку в Gmail.
-3. Физическая установка iPhone подтверждена, но нельзя подтвердить запуск и функции iOS на устройстве, установщик/обновление Windows в изолированной среде и 24-часовое Windows-воспроизведение из этой среды.
-4. Нужны выпускной прогон в изолированной среде и ручная приёмка. Автоматический браузерный набор проходит; снимки обновлены после проверки: старые эталоны 0.2.2 не включали локальные пространства D-178.
+1. Production Feedback API не развёрнут: нет домена/HTTPS endpoint, настроенного persistent audit path/salt и SMTP credential в secret manager. Локальный тест не доказывает доставку в Gmail.
+2. Физическая установка iPhone подтверждена, но нельзя подтвердить запуск и функции iOS на устройстве, установщик/обновление Windows в изолированной среде и 24-часовое Windows-воспроизведение из этой среды.
+3. Нужны выпускной прогон в изолированной среде и ручная приёмка. Автоматический браузерный набор проходит; снимки обновлены после проверки: старые эталоны 0.2.2 не включали локальные пространства D-178.
 
 ## Неотслеживаемые файлы
 
@@ -49,4 +48,4 @@
 
 ## Следующий безопасный шаг
 
-Проверить vendored signing-цепочку повторной установкой на физическом iPhone, затем отслеживать безопасную upstream-замену `chrono` без подавления RUSTSEC-2026-0543. Параллельно владелец разворачивает HTTPS Feedback API по `FEEDBACK_DELIVERY.md` и выполняет `MANUAL_ACCEPTANCE.md`.
+Проверить vendored signing-цепочку повторной установкой и запуском на физическом iPhone. Параллельно владелец разворачивает HTTPS Feedback API по `FEEDBACK_DELIVERY.md` и выполняет `MANUAL_ACCEPTANCE.md`.
