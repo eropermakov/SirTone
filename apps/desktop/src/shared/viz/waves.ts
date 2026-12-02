@@ -1,6 +1,6 @@
 import type { VizFrame } from "../ipc/viz";
 import { tryFlash } from "./flashBudget";
-import { FpsWindow } from "./fpsWindow";
+import { FpsWindow, FrameCadence } from "./fpsWindow";
 import { blendLook, type Look, WAVES, type WavesConfig } from "./palette";
 
 /**
@@ -113,6 +113,7 @@ export class WavesEngine {
   private raf = 0;
   private running = false;
   private lastDraw = 0;
+  private cadence = new FrameCadence();
   private fpsWindow = new FpsWindow();
   private time = 0;
   private queue: VizFrame[] = [];
@@ -274,6 +275,7 @@ export class WavesEngine {
     }
     this.running = true;
     this.lastDraw = 0;
+    this.cadence.reset();
     // Do not include a hidden-screen pause in the first FPS measurement after it resumes.
     this.fpsWindow.resume(performance.now());
     wavesStats.fps = 0;
@@ -281,7 +283,7 @@ export class WavesEngine {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
       // The FPS cap: skip a display frame that comes too early.
-      if (this.lastDraw && now - this.lastDraw < 1000 / this.q.fps - 2) return;
+      if (!this.cadence.shouldDraw(now, this.q.fps)) return;
       const dt = this.lastDraw ? Math.min(0.1, (now - this.lastDraw) / 1000) : 0;
       this.lastDraw = now;
       this.step(dt, now);

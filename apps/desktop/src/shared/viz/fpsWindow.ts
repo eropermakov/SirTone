@@ -1,3 +1,26 @@
+/** Schedules draws on a target timeline, keeping the fractional time between display ticks. */
+export class FrameCadence {
+  private next: number | null = null;
+  private fps = 0;
+
+  reset(): void {
+    this.next = null;
+  }
+
+  shouldDraw(now: number, fps: number): boolean {
+    const interval = 1000 / fps;
+    if (this.next === null || this.fps !== fps || now - this.next >= interval) {
+      this.fps = fps;
+      this.next = now + interval;
+      return true;
+    }
+    // Keep the existing 2 ms margin for jitter around a display tick.
+    if (now + 2 < this.next) return false;
+    this.next += interval;
+    return true;
+  }
+}
+
 /** A per-engine FPS window that deliberately excludes time while its canvas is paused. */
 export class FpsWindow {
   private at = 0;

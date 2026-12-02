@@ -1,5 +1,5 @@
 import type { VizFrame } from "../ipc/viz";
-import { FpsWindow } from "./fpsWindow";
+import { FpsWindow, FrameCadence } from "./fpsWindow";
 import { MILKDROP, type MilkdropConfig } from "./presetPick";
 
 /**
@@ -45,6 +45,7 @@ export class MilkDropEngine {
   private running = false;
   private last = 0;
   private fpsWindow = new FpsWindow();
+  private cadence = new FrameCadence();
   private queue: VizFrame[] = [];
   private frame: VizFrame | null = null;
   private q: MilkdropQuality = MILKDROP.quality["3"];
@@ -148,6 +149,7 @@ export class MilkDropEngine {
     if (this.running || !this.viz) return;
     this.running = true;
     this.last = 0;
+    this.cadence.reset();
     // A background page may be paused for minutes while the full-screen visualiser is open.
     // Start the next FPS window at resume, otherwise its first frame is divided by that pause.
     this.fpsWindow.resume(performance.now());
@@ -155,7 +157,7 @@ export class MilkDropEngine {
     const loop = (now: number) => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
-      if (this.last && now - this.last < 1000 / this.q.fps - 2) return;
+      if (!this.cadence.shouldDraw(now, this.q.fps)) return;
       const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 1 / 60;
       this.last = now;
       // The jitter buffer: two frames behind the newest (`06` §7.6).
