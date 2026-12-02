@@ -59,10 +59,14 @@ pub fn history_record(conn: &Connection, query: &str) -> Result<(), LibraryError
     let Some((visible, normalized)) = history_query(query) else {
         return Ok(());
     };
+    // A user can confirm several searches in one clock millisecond. Keep the ordering strictly
+    // monotonic so the cap never falls back to lexical order in that case.
+    let now = now_ms();
     conn.execute(
-        "INSERT INTO search_history(query_norm, query, searched_at) VALUES (?1, ?2, ?3)
+        "INSERT INTO search_history(query_norm, query, searched_at)
+         VALUES (?1, ?2, MAX(?3, COALESCE((SELECT MAX(searched_at) + 1 FROM search_history), ?3)))
          ON CONFLICT(query_norm) DO UPDATE SET query = excluded.query, searched_at = excluded.searched_at",
-        params![normalized, visible, now_ms()],
+        params![normalized, visible, now],
     )?;
     conn.execute(
         "DELETE FROM search_history WHERE query_norm IN
@@ -589,6 +593,7 @@ mod tests {
         let history = history_list(&c).unwrap();
         assert_eq!(history.len(), HISTORY_LIMIT as usize);
         assert!(!history.iter().any(|h| h.query == "кино"));
+        assert_eq!(history[0].query, "query 11");
         history_remove(&c, "QUERY 11").unwrap();
         assert!(
             !history_list(&c)
