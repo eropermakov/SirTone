@@ -67,8 +67,17 @@ if ($CertThumbprint) {
 $releaseConfigFile = Join-Path $env:TEMP 'sirtone-release-config.json'
 [IO.File]::WriteAllText($releaseConfigFile, ($releaseConfig | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
 $buildArgs = @('--config', $releaseConfigFile)
+$previousRustMinStack = $env:RUST_MIN_STACK
+# Rust 1.99's release/LTO compiler workers can overflow their default Windows thread stack while
+# compiling the application's large ML and WinRT dependency graph. This applies only to the build
+# process; it does not change the shipped application's runtime stack.
+$env:RUST_MIN_STACK = '33554432'
 Push-Location (Join-Path $root 'apps\desktop')
-try { pnpm tauri build @buildArgs; Must 'tauri build' } finally { Pop-Location }
+try { pnpm tauri build @buildArgs; Must 'tauri build' } finally {
+    Pop-Location
+    if ($null -eq $previousRustMinStack) { Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue }
+    else { $env:RUST_MIN_STACK = $previousRustMinStack }
+}
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 Remove-Item Env:SIRTONE_RELEASE_CHANNEL, Env:SIRTONE_BUILD_COMMIT -ErrorAction SilentlyContinue
 
