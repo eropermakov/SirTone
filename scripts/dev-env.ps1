@@ -9,7 +9,9 @@ $DevRoot = 'D:\DevTools'
 $env:CARGO_HOME  = "$DevRoot\cargo"
 $env:RUSTUP_HOME = "$DevRoot\rustup"
 
-# Re-read PATH from the registry so freshly installed tools (cargo, cmake, gh, pnpm) are visible.
-$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+# Re-read PATH from the registry so freshly installed tools (cargo, cmake, gh, pnpm) are visible,
+# but retain paths supplied to this process too.  `pnpm` can be an App Execution Alias from
+# WindowsApps, which is not necessarily written to either registry PATH value.
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
 
 Write-Host "SirTone dev env ready: cargo=$env:CARGO_HOME  rustup=$env:RUSTUP_HOME"

@@ -133,11 +133,26 @@ impl VolumeInfo for WinVolume {
     }
 
     fn free_bytes(&self, path: &Path) -> Option<u64> {
-        let root = volume_root(path)?;
-        let mut free = 0u64;
-        // SAFETY: NUL-terminated root, valid out-pointer.
-        unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), Some(&mut free), None, None) }.ok()?;
-        Some(free)
+        let absolute = std::path::absolute(path).ok()?;
+        let direct = wide(absolute.as_os_str());
+        let root = volume_root(&absolute);
+        for location in root
+            .iter()
+            .map(Vec::as_slice)
+            .chain(std::iter::once(direct.as_slice()))
+        {
+            let mut free = 0u64;
+            // SAFETY: `location` is a NUL-terminated absolute path or volume root; `free` is a
+            // valid out-pointer. Windows accepts either form for GetDiskFreeSpaceExW.
+            if unsafe {
+                GetDiskFreeSpaceExW(PCWSTR(location.as_ptr()), Some(&mut free), None, None)
+            }
+            .is_ok()
+            {
+                return Some(free);
+            }
+        }
+        None
     }
 }
 

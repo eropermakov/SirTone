@@ -117,7 +117,7 @@ export function SearchScreen({
         setDiscover(d);
       })
       .catch(() => {});
-  }, [query, version]);
+  }, [query]);
 
   const commitSearch = () => {
     const q = query.trim();
