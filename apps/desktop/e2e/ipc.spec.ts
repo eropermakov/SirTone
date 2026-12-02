@@ -172,6 +172,39 @@ async function mockTauri(page: Page) {
             return null;
           case "collection_genres":
             return [{ key: "rock", name: "Rock", tracks: 3 }];
+          case "search_history_list":
+            return [{ query: "Моя Мишель", searchedAt: 1_700_000_000_000 }];
+          case "search_history_record":
+          case "search_history_remove":
+          case "search_history_clear":
+            return null;
+          case "search_discoveries":
+            return {
+              recentAlbums: [
+                { id: 4, title: "Недавний альбом", artist: "Исполнитель", cover: null },
+              ],
+              forgottenTracks: [
+                {
+                  id: 5,
+                  title: "Забытый трек",
+                  artists: "Исполнитель",
+                  album: null,
+                  durationMs: 180000,
+                  albumId: null,
+                  artistId: 5,
+                },
+              ],
+              randomTrack: {
+                id: 6,
+                title: "Случайный трек",
+                artists: "Исполнитель",
+                album: null,
+                durationMs: 180000,
+                albumId: null,
+                artistId: 6,
+              },
+              albumOfDay: { id: 7, title: "Альбом дня", artist: "Исполнитель", cover: null },
+            };
           case "collection_tracks": {
             // «Все треки» (D-127): two keyset pages by title, as Rust sends them.
             const row = (
@@ -693,6 +726,40 @@ test("«Настроить поток»: tiles combine, «Слушать» start
   };
   expect(saved.patch.wave.setup.activity).toEqual(["work"]);
   await expect(page.getByRole("button", { name: /Настроить\s*3/ })).toBeVisible();
+});
+
+test("пустой поиск показывает локальную историю и утверждённые подборки", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__mockLibrary = {
+      root: "D:/Music",
+      defaultRoot: "D:/Music",
+      tracks: 12,
+      artists: 3,
+      albums: 2,
+      unknown: 0,
+      durationSec: 3000,
+      bytes: 1,
+      importing: false,
+      offline: false,
+      goneQuestion: null,
+    };
+  });
+  await mockTauri(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Поиск", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Недавние запросы", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Моя Мишель", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Можно послушать", exact: true })).toBeVisible();
+  for (const name of [
+    /^Недавно добавленные/,
+    /^Давно не слушали/,
+    /^Случайный выбор/,
+    /^Альбом дня/,
+  ]) {
+    await expect(page.getByRole("button", { name })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Очистить", exact: true }).click();
+  await expect.poll(async () => (await calls(page, "search_history_clear")).length).toBe(1);
 });
 
 test("«Место и погода»: a city is found and chosen (T5.5)", async ({ page }) => {
