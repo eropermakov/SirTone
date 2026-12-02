@@ -177,8 +177,8 @@ export function Sidebar({
         )}
       </div>
       <SpaceMenu collapsed={collapsed} />
-      {/* DESIGN.md §9: «Новый плейлист» first, then the main items. */}
-      {onNewPlaylist && (
+      {/* In the compact sidebar the group heading is hidden, so its create action stays reachable. */}
+      {onNewPlaylist && collapsed && (
         <button
           type="button"
           onClick={onNewPlaylist}
@@ -189,7 +189,6 @@ export function Sidebar({
           )}
         >
           <Plus size={20} strokeWidth={1.5} />
-          {!collapsed && <span className="t-body min-w-0 flex-1 truncate">{t("newPlaylist")}</span>}
         </button>
       )}
       {TOP.map(row)}
@@ -217,6 +216,17 @@ export function Sidebar({
               )}
             />
           </button>
+          {onNewPlaylist && (
+            <button
+              type="button"
+              onClick={onNewPlaylist}
+              aria-label={t("newPlaylist")}
+              title={t("newPlaylist")}
+              className="flex size-7 items-center justify-center rounded-full text-icon hover:bg-bg-hover"
+            >
+              <Plus size={16} strokeWidth={1.5} />
+            </button>
+          )}
           {onNewSmart && (
             <button
               type="button"
