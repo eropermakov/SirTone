@@ -307,40 +307,21 @@ function Plate({
   );
 }
 
-/** A mood circle: an accent-preset gradient, the label under it; chosen — a ring. */
-function MoodCircle({
-  from,
-  to,
-  label,
-  on,
-  onClick,
-}: {
-  from: string;
-  to: string;
-  label: string;
-  on: boolean;
-  onClick: () => void;
-}) {
+/** A neutral mood segment: choice is expressed by the raised surface, never a colour preset. */
+function MoodCircle({ label, on, onClick }: { label: string; on: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className="group flex flex-col items-center gap-2 rounded-(--radius-lg) py-1"
+      className={cn(
+        "t-body-strong flex h-(--button-height) items-center justify-center rounded-(--radius-sm) px-3 transition-colors duration-(--dur-fast)",
+        on
+          ? "bg-primary text-on-primary"
+          : "bg-bg-layer text-text-secondary hover:bg-bg-hover hover:text-text-primary",
+      )}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "size-12 rounded-full ring-offset-2 ring-offset-bg-raised transition-transform duration-(--dur-fast) group-hover:scale-105",
-          on ? "ring-2 ring-text-primary" : "",
-        )}
-        style={{
-          background: `linear-gradient(135deg, var(--accent-${from}-fill), var(--accent-${to}-fill))`,
-        }}
-      />
-      <span className={cn("t-menu", on ? "text-text-primary" : "text-text-secondary")}>
-        {label}
-      </span>
+      {label}
     </button>
   );
 }
@@ -474,11 +455,9 @@ export function WaveSetup({
         <section className="flex flex-col gap-2">
           <h3 className={HEAD}>{t("wave.setup.block.mood")}</h3>
           <div className="grid grid-cols-4 gap-2">
-            {MOOD_CIRCLES.map(([key, from, to]) => (
+            {MOOD_CIRCLES.map(([key]) => (
               <MoodCircle
                 key={key}
-                from={from}
-                to={to}
                 label={t(`wave.setup.mood.${key}`)}
                 on={has("mood", key)}
                 onClick={() => toggle("mood", key)}
