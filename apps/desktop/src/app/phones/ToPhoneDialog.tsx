@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { SelectionSize } from "@/shared/ipc/bindings";
 import {
-  errorCode,
   cancelPhoneSend,
+  errorCode,
   NO_SELECTION,
   type PhoneInfo,
   type PhoneSelection,
@@ -219,7 +219,9 @@ function ToPhoneDialog({ what }: { what: ToPhoneWhat }) {
           {run.k === "done" || run.k === "cancelled" || (phones !== null && phones.length === 0) ? (
             <Button onClick={() => set(null)}>{t("phones.wizard.done")}</Button>
           ) : sending ? (
-            <Button variant="secondary" onClick={cancel}>{t("phones.transferring.cancel")}</Button>
+            <Button variant="secondary" onClick={cancel}>
+              {t("phones.transferring.cancel")}
+            </Button>
           ) : (
             <Button disabled={!phone || sending || size?.tracks === 0} onClick={start}>
               {sending ? t("phones.transferring.title") : t("phones.toPhone.start")}

@@ -5,8 +5,8 @@ import { getStatus } from "@/shared/ipc/library";
 import {
   answerTwoFactor,
   appleLogin,
-  errorCode,
   cancelPhoneSend,
+  errorCode,
   installOnPhone,
   NO_SELECTION,
   type PhoneInfo,
@@ -514,7 +514,9 @@ export function PhoneWizard({
             {t("phones.transferring.cancelled")}
           </p>
           <div>
-            <Button variant="primary" onClick={onClose}>{t("phones.wizard.done")}</Button>
+            <Button variant="primary" onClick={onClose}>
+              {t("phones.wizard.done")}
+            </Button>
           </div>
         </>
       )}
