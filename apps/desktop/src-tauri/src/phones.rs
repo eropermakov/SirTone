@@ -1221,7 +1221,18 @@ async fn send(
             .collect();
         let (out2, prog, cancel2) = (out.clone(), progress.clone(), Arc::clone(cancel));
         music = tokio::task::spawn_blocking(move || {
-            encode_package(&out2, music, jobs, level, &prog, 0.15, 0.45, &cancel2)
+            encode_package(
+                &out2,
+                music,
+                jobs,
+                level,
+                EncodeState {
+                    progress: &prog,
+                    start: 0.15,
+                    span: 0.45,
+                    cancel: &cancel2,
+                },
+            )
         })
         .await
         .map_err(|_| AppError::new(ErrorCode::Internal))??;
@@ -1279,15 +1290,19 @@ fn selection_hash(s: &PhoneSelection) -> u64 {
 /// phone imports them marked as copies; each copy carries its track's tags and cover (`jobs`, in
 /// the order of `music`). Resumes: a finished copy (renamed from `.part`) is kept. Returns what
 /// is left to send from the library (originals that could not be read).
+struct EncodeState<'a> {
+    progress: &'a Channel<TransferProgress>,
+    start: f32,
+    span: f32,
+    cancel: &'a AtomicBool,
+}
+
 fn encode_package(
     out: &std::path::Path,
     music: Vec<(PathBuf, String)>,
     jobs: Vec<Option<sirtone_library::copies::CopyJob>>,
     level: sirtone_audio::encode::Level,
-    progress: &Channel<TransferProgress>,
-    progress_start: f32,
-    progress_span: f32,
-    cancel: &Arc<AtomicBool>,
+    state: EncodeState<'_>,
 ) -> Result<Vec<(PathBuf, String)>, AppError> {
     use rayon::prelude::*;
     use sirtone_audio::encode::{self, Tags};
@@ -1343,27 +1358,26 @@ fn encode_package(
         .num_threads(workers)
         .build()
         .map_err(|_| AppError::new(ErrorCode::Internal))?;
-    let cancelled = Arc::clone(cancel);
     let completed = std::sync::atomic::AtomicUsize::new(0);
     let encoded = pool.install(|| {
         work.into_par_iter()
             .map(|(_i, entry_index, src, file, copy_file, dst, tags)| {
                 let ok =
-                    dst.exists() || encode::to_opus(&src, &dst, level, &tags, &cancelled).is_ok();
+                    dst.exists() || encode::to_opus(&src, &dst, level, &tags, state.cancel).is_ok();
                 let size = if ok {
                     std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0)
                 } else {
                     0
                 };
                 let done = completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                let _ = progress.send(TransferProgress {
-                    fraction: progress_start + progress_span * done as f32 / total as f32,
+                let _ = state.progress.send(TransferProgress {
+                    fraction: state.start + state.span * done as f32 / total as f32,
                 });
                 (entry_index, src, file, copy_file, ok, size)
             })
             .collect::<Vec<_>>()
     });
-    if cancel.load(Ordering::Relaxed) {
+    if state.cancel.load(Ordering::Relaxed) {
         return Err(AppError::new(ErrorCode::Cancelled));
     }
     for (entry_index, src, file, copy_file, ok, size) in encoded {
@@ -1491,8 +1505,19 @@ mod copy_package_tests {
             assert_eq!(music.len(), if round == 0 { 1 } else { 0 }, "round {round}");
             let jobs = music.iter().map(|_| None).collect();
             let cancel = Arc::new(AtomicBool::new(false));
-            let left =
-                encode_package(&out, music, jobs, level, &progress, 0.15, 0.45, &cancel).unwrap();
+            let left = encode_package(
+                &out,
+                music,
+                jobs,
+                level,
+                EncodeState {
+                    progress: &progress,
+                    start: 0.15,
+                    span: 0.45,
+                    cancel: &cancel,
+                },
+            )
+            .unwrap();
             assert!(left.is_empty());
             let m = sirtone_transfer::Manifest::read(&out).unwrap();
             assert_eq!(m.tracks[0].copy.as_deref(), Some("economy"));
