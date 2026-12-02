@@ -46,7 +46,7 @@ if (-not (Test-Path $ipa)) { throw "missing artifact: $ipa" }
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $KeyPath -Raw).Trim()
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
 Push-Location (Join-Path $root 'apps\desktop')
-try { pnpm tauri signer sign $ipa; Must 'tauri signer sign' } finally { Pop-Location }
+try { pnpm tauri signer sign $ipa --app-version $version; Must 'tauri signer sign' } finally { Pop-Location }
 Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
 $sig = "$ipa.sig"
 $sha = (Get-FileHash $ipa -Algorithm SHA256).Hash.ToLower()
