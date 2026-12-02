@@ -1,5 +1,6 @@
 import type { VizFrame } from "../ipc/viz";
 import { tryFlash } from "./flashBudget";
+import { FpsWindow } from "./fpsWindow";
 import { blendLook, type Look, WAVES, type WavesConfig } from "./palette";
 
 /**
@@ -112,8 +113,7 @@ export class WavesEngine {
   private raf = 0;
   private running = false;
   private lastDraw = 0;
-  private fpsT = 0;
-  private fpsN = 0;
+  private fpsWindow = new FpsWindow();
   private time = 0;
   private queue: VizFrame[] = [];
   private frame: VizFrame | null = null;
@@ -275,8 +275,7 @@ export class WavesEngine {
     this.running = true;
     this.lastDraw = 0;
     // Do not include a hidden-screen pause in the first FPS measurement after it resumes.
-    this.fpsT = performance.now();
-    this.fpsN = 0;
+    this.fpsWindow.resume(performance.now());
     wavesStats.fps = 0;
     const loop = (now: number) => {
       if (!this.running) return;
@@ -349,12 +348,8 @@ export class WavesEngine {
     // Paused: the field keeps drifting, slower.
     const speed = look?.motion.speed ?? this.c.speed[0];
     this.time += dt * speed * wavesMood.speed * (f?.playing ? 1 : 0.35) * 10 * (1 + this.push);
-    this.fpsN += 1;
-    if (now - this.fpsT >= 1000) {
-      wavesStats.fps = (this.fpsN * 1000) / (now - this.fpsT || 1);
-      this.fpsT = now;
-      this.fpsN = 0;
-    }
+    const fps = this.fpsWindow.frame(now);
+    if (fps != null) wavesStats.fps = fps;
   }
 
   private draw(now: number): void {

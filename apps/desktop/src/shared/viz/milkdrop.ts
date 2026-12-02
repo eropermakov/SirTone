@@ -1,4 +1,5 @@
 import type { VizFrame } from "../ipc/viz";
+import { FpsWindow } from "./fpsWindow";
 import { MILKDROP, type MilkdropConfig } from "./presetPick";
 
 /**
@@ -43,8 +44,7 @@ export class MilkDropEngine {
   private raf = 0;
   private running = false;
   private last = 0;
-  private fpsT = 0;
-  private fpsN = 0;
+  private fpsWindow = new FpsWindow();
   private queue: VizFrame[] = [];
   private frame: VizFrame | null = null;
   private q: MilkdropQuality = MILKDROP.quality["3"];
@@ -150,8 +150,7 @@ export class MilkDropEngine {
     this.last = 0;
     // A background page may be paused for minutes while the full-screen visualiser is open.
     // Start the next FPS window at resume, otherwise its first frame is divided by that pause.
-    this.fpsT = performance.now();
-    this.fpsN = 0;
+    this.fpsWindow.resume(performance.now());
     milkdropStats.fps = 0;
     const loop = (now: number) => {
       if (!this.running) return;
@@ -180,12 +179,8 @@ export class MilkDropEngine {
         return;
       }
       milkdropStats.drawn += 1;
-      this.fpsN += 1;
-      if (now - this.fpsT >= 1000) {
-        milkdropStats.fps = (this.fpsN * 1000) / (now - this.fpsT || 1);
-        this.fpsT = now;
-        this.fpsN = 0;
-      }
+      const fps = this.fpsWindow.frame(now);
+      if (fps != null) milkdropStats.fps = fps;
     };
     this.raf = requestAnimationFrame(loop);
   }
