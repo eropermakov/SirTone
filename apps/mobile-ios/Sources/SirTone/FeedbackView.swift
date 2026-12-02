@@ -2,7 +2,7 @@
 import SwiftUI
 import SirToneDesign
 #if canImport(MessageUI)
-import MessageUI
+@preconcurrency import MessageUI
 #endif
 
 struct FeedbackView: View {
@@ -138,9 +138,10 @@ private struct MailComposer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_: MFMailComposeViewController, context _: Context) {}
     func makeCoordinator() -> Coordinator { Coordinator(dismiss: dismiss) }
-    final class Coordinator: NSObject, MFMailComposeViewControllerDelegate {
+    final class Coordinator: NSObject, @preconcurrency MFMailComposeViewControllerDelegate {
         let dismiss: DismissAction
         init(dismiss: DismissAction) { self.dismiss = dismiss }
+        @MainActor
         func mailComposeController(_: MFMailComposeViewController, didFinishWith _: MFMailComposeResult, error _: Error?) { dismiss() }
     }
 }
