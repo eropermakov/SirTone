@@ -251,6 +251,7 @@
       "Классика / джаз / эмбиент",
       "Фолк / другое"
     ],
+    "store": [true, true, true, true, true, false],
     "min_share": 0.72,
     "min_margin": 0.18
   },

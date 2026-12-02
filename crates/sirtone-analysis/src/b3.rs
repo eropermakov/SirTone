@@ -54,6 +54,8 @@ struct ConfJson {
 #[derive(Deserialize)]
 struct GenreInferenceJson {
     labels: Vec<String>,
+    #[serde(default)]
+    store: Vec<bool>,
     min_share: f32,
     min_margin: f32,
 }
@@ -95,6 +97,7 @@ pub struct Rules {
     mood_floor: f32,
     genres: [Weights; 6],
     genre_labels: [String; 6],
+    genre_store: [bool; 6],
     genre_min_share: f32,
     genre_min_margin: f32,
     bright: (f32, f32),
@@ -166,6 +169,14 @@ impl Rules {
             .labels
             .try_into()
             .map_err(|_| B3Error::Invalid("genre_inference.labels: 6 groups"))?;
+        let genre_store: [bool; 6] = if r.genre_inference.store.is_empty() {
+            [true; 6]
+        } else {
+            r.genre_inference
+                .store
+                .try_into()
+                .map_err(|_| B3Error::Invalid("genre_inference.store: 6 groups"))?
+        };
         if !r.genre_inference.min_share.is_finite()
             || !r.genre_inference.min_margin.is_finite()
             || !(0.0..=1.0).contains(&r.genre_inference.min_share)
@@ -190,6 +201,7 @@ impl Rules {
             mood_floor: r.moods.floor.max(1e-6),
             genres,
             genre_labels,
+            genre_store,
             genre_min_share: r.genre_inference.min_share,
             genre_min_margin: r.genre_inference.min_margin,
             bright: (r.brightness.lo_hz, r.brightness.hi_hz),
@@ -262,7 +274,9 @@ impl Rules {
             .filter(|(i, _)| *i != top)
             .map(|(_, &v)| v)
             .fold(0.0_f32, f32::max);
-        (share >= self.genre_min_share && share - second >= self.genre_min_margin)
+        (self.genre_store[top]
+            && share >= self.genre_min_share
+            && share - second >= self.genre_min_margin)
             .then(|| self.genre_labels[top].as_str())
     }
 }
@@ -334,6 +348,13 @@ mod tests {
         assert!((metal.genres.iter().sum::<f32>() - 1.0).abs() < 1e-4);
         // Lullaby: «спокойное» and «нежное» lead.
         assert!(lullaby.moods[2] > 0.5 && lullaby.moods[5] > 0.5 && lullaby.moods[4] < 0.1);
+    }
+
+    #[test]
+    fn broad_folk_other_group_is_not_written_as_a_genre() {
+        let r = Rules::builtin().expect("rules");
+        let broad = r.vibe(&b2(&[("Music", 0.9), ("Folk music", 0.8)]), 2);
+        assert_eq!(r.inferred_genre(&broad), None);
     }
 
     #[test]

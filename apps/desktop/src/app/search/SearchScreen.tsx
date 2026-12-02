@@ -1,5 +1,15 @@
-import { AudioWaveform, ListMusic, Play, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  AudioWaveform,
+  Clock3,
+  Dice5,
+  History,
+  ListMusic,
+  Play,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { type ComponentType, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Card, CardGrid } from "@/app/library/CardGrid";
 import { type GoTo, TrackList } from "@/app/library/TrackList";
@@ -13,7 +23,17 @@ import {
   waveStart,
 } from "@/shared/ipc/library";
 import { queueAppend, queuePlayNext } from "@/shared/ipc/playback";
-import { type SearchResults, search } from "@/shared/ipc/search";
+import {
+  clearSearchHistory,
+  discoveries,
+  recordSearchHistory,
+  removeSearchHistory,
+  type SearchDiscoveries,
+  type SearchHistoryItem,
+  type SearchResults,
+  search,
+  searchHistory,
+} from "@/shared/ipc/search";
 import { Chip } from "@/shared/ui/Chip";
 import { Cover } from "@/shared/ui/Cover";
 import { notify } from "@/shared/ui/notify";
@@ -60,6 +80,8 @@ export function SearchScreen({
   const [query, setQuery] = useState(lastQuery);
   const [group, setGroup] = useState<Group>("all");
   const [res, setRes] = useState<SearchResults | null>(null);
+  const [history, setHistory] = useState<SearchHistoryItem[]>([]);
+  const [discover, setDiscover] = useState<SearchDiscoveries | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
 
@@ -86,6 +108,29 @@ export function SearchScreen({
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [query, version]);
+
+  useEffect(() => {
+    if (query.trim()) return;
+    void Promise.all([searchHistory(), discoveries()])
+      .then(([h, d]) => {
+        setHistory(h);
+        setDiscover(d);
+      })
+      .catch(() => {});
+  }, [query, version]);
+
+  const commitSearch = () => {
+    const q = query.trim();
+    if (!q) return;
+    void recordSearchHistory(q)
+      .then(() => searchHistory())
+      .then(setHistory)
+      .catch(() => {});
+  };
+  const playOne = (track: TrackItem | null) => {
+    if (!track) return;
+    playTracks([track.id], 0, "search");
+  };
 
   const kindOf = (k: "albums" | "artists") => (k === "albums" ? "album" : "artist");
   const tracksOf = (k: "albums" | "artists", id: number) =>
@@ -234,6 +279,7 @@ export function SearchScreen({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === "Enter") commitSearch();
             if (e.key === "Escape" && query) {
               e.stopPropagation();
               setQuery("");
@@ -267,7 +313,103 @@ export function SearchScreen({
         </div>
       )}
       {!res ? (
-        <p className="t-body text-text-secondary">{t("search.hint")}</p>
+        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-auto">
+          {history.length > 0 && (
+            <section
+              className="flex shrink-0 flex-col gap-2"
+              aria-labelledby="search-history-title"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="search-history-title" className="t-card-title text-text-primary">
+                  {t("search.history.title")}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void clearSearchHistory()
+                      .then(() => setHistory([]))
+                      .catch(() => {})
+                  }
+                  className="t-caption text-text-secondary hover:text-text-primary"
+                >
+                  {t("search.history.clear")}
+                </button>
+              </div>
+              <ul className="m-0 flex max-w-2xl list-none flex-col rounded-(--radius-md) border border-border bg-bg-raised p-0">
+                {history.map((item) => (
+                  <li
+                    key={item.query}
+                    className="flex min-h-12 items-center gap-3 border-t border-border px-3 first:border-t-0"
+                  >
+                    <History size={16} strokeWidth={1.5} className="text-icon" />
+                    <button
+                      type="button"
+                      onClick={() => setQuery(item.query)}
+                      className="t-body min-w-0 flex-1 truncate text-left text-text-primary"
+                    >
+                      {item.query}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("search.history.remove", { query: item.query })}
+                      onClick={() =>
+                        void removeSearchHistory(item.query)
+                          .then(() =>
+                            setHistory((all) => all.filter((x) => x.query !== item.query)),
+                          )
+                          .catch(() => {})
+                      }
+                      className="flex size-8 items-center justify-center rounded-full text-icon hover:bg-bg-hover"
+                    >
+                      <X size={16} strokeWidth={1.5} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section
+            className="flex shrink-0 flex-col gap-2"
+            aria-labelledby="search-discovery-title"
+          >
+            <h2 id="search-discovery-title" className="t-card-title text-text-primary">
+              {t("search.discovery.title")}
+            </h2>
+            <div className="grid max-w-5xl grid-cols-1 gap-3 @[700px]:grid-cols-2 @[1100px]:grid-cols-4">
+              <DiscoveryCard
+                icon={Clock3}
+                title={t("search.discovery.recent")}
+                subtitle={t("search.discovery.recentHint", {
+                  count: discover?.recentAlbums.length ?? 0,
+                })}
+              />
+              <DiscoveryCard
+                icon={History}
+                title={t("search.discovery.forgotten")}
+                subtitle={t("search.discovery.forgottenHint", {
+                  count: discover?.forgottenTracks.length ?? 0,
+                })}
+                onClick={() => playOne(discover?.forgottenTracks[0] ?? null)}
+              />
+              <DiscoveryCard
+                icon={Dice5}
+                title={t("search.discovery.random")}
+                subtitle={t("search.discovery.randomHint")}
+                onClick={() => playOne(discover?.randomTrack ?? null)}
+              />
+              <DiscoveryCard
+                icon={Sparkles}
+                title={t("search.discovery.albumDay")}
+                subtitle={discover?.albumOfDay?.title ?? t("search.discovery.albumDayHint")}
+                onClick={() =>
+                  discover?.albumOfDay &&
+                  onGo("albums", discover.albumOfDay.id, discover.albumOfDay.title)
+                }
+              />
+            </div>
+          </section>
+          <p className="t-body text-text-secondary">{t("search.hint")}</p>
+        </div>
       ) : empty ? (
         <div className="flex flex-col gap-3">
           <p role="status" className="t-body text-text-secondary">
@@ -346,6 +488,33 @@ function Row({ title, children }: { title: string; children: React.ReactNode }) 
       <h2 className="t-card-title text-text-primary">{title}</h2>
       <div className="flex h-[264px] overflow-hidden">{children}</div>
     </div>
+  );
+}
+
+function DiscoveryCard({
+  icon: Icon,
+  title,
+  subtitle,
+  onClick,
+}: {
+  icon: ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
+  title: string;
+  subtitle: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={!onClick}
+      onClick={onClick}
+      className="flex min-h-32 flex-col items-start gap-4 rounded-(--radius-md) border border-border bg-bg-raised p-4 text-left enabled:hover:bg-bg-hover disabled:cursor-default"
+    >
+      <Icon size={20} strokeWidth={1.5} className="text-icon" />
+      <span className="min-w-0">
+        <span className="t-body-strong block text-text-primary">{title}</span>
+        <span className="t-caption block text-text-secondary">{subtitle}</span>
+      </span>
+    </button>
   );
 }
 
