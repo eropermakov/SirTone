@@ -615,6 +615,8 @@ test("live effects only behind «Мой поток» (T4.20, FR-FX-006)", async 
     volume: 0.5,
   });
   await page.getByRole("button", { name: "Мой поток", exact: true }).first().click();
+  // Approved PDF correction: navigation names the screen; an active wave must not repeat it as a title.
+  await expect(page.getByRole("heading", { name: "Мой поток", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("fx")).toHaveCount(1);
   await expect
     .poll(() =>
