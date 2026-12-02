@@ -21,7 +21,6 @@ import {
   Leaf,
   type LucideIcon,
   Moon,
-  MoonStar,
   Music2,
   PartyPopper,
   Repeat,
@@ -29,8 +28,6 @@ import {
   Snowflake,
   Sparkles,
   Sun,
-  Sunrise,
-  Sunset,
   Users,
   Wand2,
   Waves,
@@ -145,7 +142,6 @@ const WORKOUT = "workout";
 const SLEEP = "sleep";
 const WORK = "work";
 
-const DAYPARTS: LucideIcon[] = [Sunrise, Sun, Sun, Sunset, Moon, MoonStar];
 const WEATHER: LucideIcon[] = [Sun, Cloud, CloudFog, CloudDrizzle, Snowflake, CloudLightning];
 const SEASONS: [string, LucideIcon][] = [
   ["auto", Wand2],
@@ -517,15 +513,15 @@ export function WaveSetup({
                 {t("wave.setup.block.daypart")}
               </h3>
               <div className="flex flex-wrap gap-2">
-                {DAYPARTS.map((icon, i) => (
-                  <Tile
+                {Array.from({ length: 6 }, (_, i) => (
+                  <Chip
                     // biome-ignore lint/suspicious/noArrayIndexKey: dayparts are fixed codes 0…5
                     key={i}
-                    icon={icon}
-                    label={t(`wave.setup.daypart.${i}`)}
-                    on={q.daypart === i}
+                    active={q.daypart === i}
                     onClick={() => setQ((c) => ({ ...c, daypart: c.daypart === i ? null : i }))}
-                  />
+                  >
+                    {t(`wave.setup.daypart.${i}`)}
+                  </Chip>
                 ))}
               </div>
             </section>
