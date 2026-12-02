@@ -148,6 +148,11 @@ export class MilkDropEngine {
     if (this.running || !this.viz) return;
     this.running = true;
     this.last = 0;
+    // A background page may be paused for minutes while the full-screen visualiser is open.
+    // Start the next FPS window at resume, otherwise its first frame is divided by that pause.
+    this.fpsT = performance.now();
+    this.fpsN = 0;
+    milkdropStats.fps = 0;
     const loop = (now: number) => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);

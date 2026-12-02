@@ -274,6 +274,10 @@ export class WavesEngine {
     }
     this.running = true;
     this.lastDraw = 0;
+    // Do not include a hidden-screen pause in the first FPS measurement after it resumes.
+    this.fpsT = performance.now();
+    this.fpsN = 0;
+    wavesStats.fps = 0;
     const loop = (now: number) => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
