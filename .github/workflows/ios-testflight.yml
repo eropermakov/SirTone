@@ -2,7 +2,7 @@ name: iOS TestFlight archive
 
 on:
   push:
-    branches: [release/ios-testflight]
+    branches: [release/ios-testflight-xcode27]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   archive:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       RUST_MIN_STACK: 16777216
