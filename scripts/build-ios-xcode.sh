@@ -26,8 +26,8 @@ plist="$project_dir/Info.plist"
 cp Support/SirTone-Info.plist "$plist"
 cp Support/PrivacyInfo.xcprivacy "$project_dir/PrivacyInfo.xcprivacy"
 plutil -lint "$project_dir/PrivacyInfo.xcprivacy"
-/usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$plist"
-/usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $build_number" "$plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleShortVersionString string $(MARKETING_VERSION)' "$plist"
+/usr/libexec/PlistBuddy -c 'Add :CFBundleVersion string $(CURRENT_PROJECT_VERSION)' "$plist"
 /usr/libexec/PlistBuddy -c "Set :SirToneReleaseChannel beta" "$plist"
 /usr/libexec/PlistBuddy -c "Set :SirToneBuildID $version-beta-$revision" "$plist"
 
@@ -64,7 +64,8 @@ YAML
 
 xcodegen generate --spec "$project_dir/project.yml" --project "$project_dir"
 xcodebuild -project "$project_dir/SirTone.xcodeproj" -scheme SirTone -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+  -destination 'generic/platform=iOS' -archivePath "$archive" CODE_SIGNING_ALLOWED=NO \
+  "MARKETING_VERSION=$version" "CURRENT_PROJECT_VERSION=$build_number" archive
 
 app="$archive/Products/Applications/SirTone.app"
 test -x "$app/SirTone"
@@ -72,5 +73,8 @@ test -f "$app/Assets.car"
 plutil -lint "$app/PrivacyInfo.xcprivacy"
 test -n "$(find "$app" -type f -name mobile-viz.js -print -quit)"
 test -n "$(find "$app" -type f -name Geologica.ttf -print -quit)"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = studio.serkov.sirtone.mobile
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")" = "$version"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "$build_number"
+test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:ApplicationPath' "$archive/Info.plist")" = Applications/SirTone.app
+echo "Verified Xcode archive: studio.serkov.sirtone.mobile $version ($build_number)"

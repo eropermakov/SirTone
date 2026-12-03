@@ -35,10 +35,27 @@ jobs:
           node scripts/tokens.mjs --check-gen
           pnpm install --frozen-lockfile
           pnpm --dir apps/desktop build:mobile-viz
+      - name: Restore iOS core and bindings
+        id: core
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apps/mobile-ios/Frameworks/SirToneCoreFFI.xcframework
+            apps/mobile-ios/Sources/SirToneCore
+          key: ios-core-xcode27-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/**', 'assets/**', 'scripts/build-ios-core.sh') }}
       - name: Build Rust core and Swift bindings
+        if: steps.core.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install 1.99.0 --profile minimal --target aarch64-apple-ios
           bash scripts/build-ios-core.sh
+      - name: Save iOS core and bindings
+        if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apps/mobile-ios/Frameworks/SirToneCoreFFI.xcframework
+            apps/mobile-ios/Sources/SirToneCore
+          key: ${{ steps.core.outputs.cache-primary-key }}
       - name: Check the Xcode archive
         run: |
           brew install xcodegen
