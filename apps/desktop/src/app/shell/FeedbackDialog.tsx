@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  exportDiagnostics,
-  type FeedbackSubmission,
-  submitFeedback,
-} from "@/shared/ipc/diagnostics";
-import { errorCode } from "@/shared/ipc/phones";
+import { exportDiagnostics, type FeedbackSubmission } from "@/shared/ipc/diagnostics";
 import { Button } from "@/shared/ui/Button";
 import { Dialog } from "@/shared/ui/Dialog";
 import { notify } from "@/shared/ui/notify";
@@ -13,7 +8,6 @@ import { Switch } from "@/shared/ui/Switch";
 
 const DRAFT_KEY = "sirtone.feedback-draft.v1";
 const SUPPORT_EMAIL = "sir.kov.mail@gmail.com";
-const MAIL_FALLBACK_ERRORS = new Set(["NetworkOffline", "NotSupported", "RemoteError", "Internal"]);
 const FIELD =
   "t-body min-h-(--button-height) rounded-(--radius-md) border border-border bg-bg-layer px-3 text-text-primary";
 const KINDS = ["bug", "suggestion", "question", "other"] as const;
@@ -30,7 +24,7 @@ const readDraft = (kind: Kind): Draft => {
   return { kind, message: "", email: null, includeDiagnostics: false };
 };
 
-/** User-initiated support form. The draft remains local until the API confirms receipt. */
+/** Prepare a draft for the system mail client. Handing off the draft never confirms delivery. */
 export function FeedbackDialog({
   kind,
   onClose,
@@ -43,34 +37,18 @@ export function FeedbackDialog({
 }) {
   const { t } = useTranslation("shell");
   const [draft, setDraft] = useState<Draft>(() => readDraft(kind));
-  const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [reference, setReference] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [preparedMail, setMail] = useState<{
+    url: string;
+    path: string | null;
+    draft: Draft;
+  } | null>(null);
+  const mail = preparedMail?.draft === draft ? preparedMail : null;
 
   useEffect(() => {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
   }, [draft]);
-
-  const send = () => {
-    if (!draft.message.trim()) return;
-    setBusy(true);
-    setError(null);
-    submitFeedback({
-      ...draft,
-      message: draft.message.trim(),
-      email: draft.email?.trim() || null,
-      errorCode: contextErrorCode,
-    })
-      .then((receipt) => {
-        if (!receipt) throw { code: "NotSupported" };
-        localStorage.removeItem(DRAFT_KEY);
-        setReference(receipt.referenceId);
-        notify(t("feedback.sent"));
-      })
-      .catch((cause: unknown) => setError(errorCode(cause)))
-      .finally(() => setBusy(false));
-  };
 
   const saveReport = () => {
     setSaving(true);
@@ -82,23 +60,31 @@ export function FeedbackDialog({
       .finally(() => setSaving(false));
   };
 
-  const openMailFallback = () => {
+  const openMail = async () => {
+    if (saving || !draft.message.trim()) return;
+    setError(false);
+    setMail(null);
     setSaving(true);
-    const exportReport = draft.includeDiagnostics ? exportDiagnostics() : Promise.resolve(null);
-    exportReport
-      .then((report) => {
-        const subject = `[SIRTONE] [${draft.kind.toUpperCase()}] [Windows] [${__APP_VERSION__}]${report ? ` [${report.reportId}]` : ""}`;
-        const body = t("feedback.mailBody", {
+    try {
+      const report = draft.includeDiagnostics ? await exportDiagnostics() : null;
+      if (draft.includeDiagnostics && !report) throw new Error("Diagnostic report unavailable");
+      const subject = `[SIRTONE] [${draft.kind.toUpperCase()}] [Windows] [${__APP_VERSION__}]${report ? ` [${report.reportId}]` : ""}`;
+      const body =
+        t("feedback.mailBody", {
           message: draft.message.trim(),
           email: draft.email?.trim() || t("feedback.mailNoEmail"),
-          attachment: report
-            ? t("feedback.mailAttachment", { id: report.reportId })
-            : t("feedback.mailNoAttachment"),
-        });
-        window.location.assign(`mailto:${SUPPORT_EMAIL}?${new URLSearchParams({ subject, body })}`);
-      })
-      .catch(() => notify(t("diagnostics.failed")))
-      .finally(() => setSaving(false));
+        }) +
+        (report && contextErrorCode
+          ? `\r\n\r\n${t("feedback.mailErrorCode", { code: contextErrorCode })}`
+          : "");
+      const url = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\r?\n/g, "\r\n"))}`;
+      setMail({ url, path: report?.path ?? null, draft });
+      window.location.assign(url);
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -107,7 +93,7 @@ export function FeedbackDialog({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          send();
+          void openMail();
         }}
       >
         <label className="flex flex-col gap-1">
@@ -115,7 +101,7 @@ export function FeedbackDialog({
           <select
             className={FIELD}
             value={draft.kind}
-            disabled={busy || Boolean(reference)}
+            disabled={saving}
             onChange={(event) => setDraft((current) => ({ ...current, kind: event.target.value }))}
           >
             {KINDS.map((option) => (
@@ -133,7 +119,7 @@ export function FeedbackDialog({
             rows={5}
             className={`${FIELD} py-2`}
             value={draft.message}
-            disabled={busy || Boolean(reference)}
+            disabled={saving}
             placeholder={t(draft.kind === "bug" ? "feedback.bugHint" : "feedback.descriptionHint")}
             onChange={(event) =>
               setDraft((current) => ({ ...current, message: event.target.value }))
@@ -147,7 +133,7 @@ export function FeedbackDialog({
             autoComplete="email"
             className={FIELD}
             value={draft.email ?? ""}
-            disabled={busy || Boolean(reference)}
+            disabled={saving}
             placeholder={t("feedback.emailHint")}
             onChange={(event) =>
               setDraft((current) => ({ ...current, email: event.target.value || null }))
@@ -161,7 +147,7 @@ export function FeedbackDialog({
           </span>
           <Switch
             checked={draft.includeDiagnostics}
-            disabled={busy || Boolean(reference)}
+            disabled={saving}
             label={t("feedback.attachTitle")}
             onChange={(includeDiagnostics) =>
               setDraft((current) => ({ ...current, includeDiagnostics }))
@@ -169,37 +155,33 @@ export function FeedbackDialog({
           />
         </div>
         {error && (
-          <div className="flex flex-wrap items-center gap-2" role="alert">
-            <p className="t-caption text-danger">
-              {t(`feedback.errors.${error}`, { defaultValue: t("feedback.errors.Internal") })}
-            </p>
-            {MAIL_FALLBACK_ERRORS.has(error) && (
-              <Button
-                variant="secondary"
-                disabled={saving || Boolean(reference)}
-                onClick={openMailFallback}
-              >
-                {t(saving ? "diagnostics.saving" : "feedback.openMail")}
-              </Button>
-            )}
-          </div>
-        )}
-        {reference && (
-          <p role="status" className="t-caption text-text-secondary">
-            {t("feedback.receipt", { id: reference })}
+          <p role="alert" className="t-caption text-danger">
+            {t("feedback.mailFailed")}
           </p>
         )}
+        {mail && (
+          <div
+            role="status"
+            className="flex select-text flex-col gap-1 t-caption text-text-secondary"
+          >
+            <p>{t("feedback.mailConfirm", { address: SUPPORT_EMAIL })}</p>
+            {mail.path && (
+              <p className="break-all">{t("feedback.mailAttachFile", { path: mail.path })}</p>
+            )}
+            <a className="underline" href={mail.url}>
+              {t("feedback.mailRetry")}
+            </a>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
-          {!reference && (
-            <Button variant="primary" type="submit" disabled={busy || !draft.message.trim()}>
-              {t(busy ? "feedback.sending" : "feedback.send")}
-            </Button>
-          )}
+          <Button variant="primary" type="submit" disabled={saving || !draft.message.trim()}>
+            {t(saving ? "diagnostics.saving" : "feedback.openMail")}
+          </Button>
           <Button variant="secondary" disabled={saving} onClick={saveReport}>
             {t(saving ? "diagnostics.saving" : "feedback.saveReport")}
           </Button>
           <Button variant="ghost" onClick={onClose}>
-            {t(reference ? "feedback.close" : "feedback.cancel")}
+            {t("feedback.cancel")}
           </Button>
         </div>
       </form>

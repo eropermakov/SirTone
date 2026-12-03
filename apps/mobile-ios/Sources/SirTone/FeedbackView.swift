@@ -7,7 +7,8 @@ import SirToneDesign
 
 struct FeedbackView: View {
     @Environment(\.palette) private var p
-    // A failed request (or an app restart) must not discard the person's wording.
+    @Environment(\.openURL) private var openURL
+    // Keep the draft if the person cancels in Mail or restarts the app.
     @AppStorage("feedback.draft.kind") private var kind = "bug"
     @AppStorage("feedback.draft.message") private var message = ""
     @AppStorage("feedback.draft.email") private var email = ""
@@ -15,7 +16,7 @@ struct FeedbackView: View {
     @State private var sending = false
     @State private var result = ""
     @State private var export: DiagnosticReport?
-    @State private var showMail = false
+    @State private var mailDraft: FeedbackMailDraft?
     @State private var confirmDiagnosticsReset = false
 
     var body: some View {
@@ -49,13 +50,10 @@ struct FeedbackView: View {
             } header: { Text(verbatim: L.t("feedback.technical")) }
 
             Section {
-                Button(sending ? L.t("feedback.sending") : L.t("feedback.send")) { send() }
+                Button(sending ? L.t("feedback.mail_preparing") : L.t("feedback.mail_open")) { prepareMail() }
                     .disabled(sending || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .foregroundStyle(p.accent.text)
                 if !result.isEmpty { Text(verbatim: result).foregroundStyle(p.textSecondary) }
-                if canSendMail, export != nil {
-                    Button(L.t("feedback.mail_fallback")) { showMail = true }.foregroundStyle(p.accent.text)
-                }
             }
         }
         .font(.sirtone(Ty.body)).scrollContentBackground(.hidden).background(p.bgLayer)
@@ -69,8 +67,8 @@ struct FeedbackView: View {
             Button(L.t("feedback.reset_diagnostics"), role: .destructive) { resetDiagnostics() }
         }
         #if canImport(MessageUI)
-        .sheet(isPresented: $showMail) {
-            if let export { MailComposer(report: export, kind: kind, message: message, email: email) }
+        .sheet(item: $mailDraft) { draft in
+            MailComposer(draft: draft)
         }
         #endif
     }
@@ -90,23 +88,46 @@ struct FeedbackView: View {
         }
     }
 
-    private func send() {
+    private func prepareMail() {
         sending = true; result = ""
+        let draftMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draftKind = kind
+        let attach = includeDiagnostics
         Task {
+            defer { sending = false }
             do {
-                let report: DiagnosticReport? = if includeDiagnostics {
-                    try await Diagnostics.shared.exportReport(userMessage: message)
+                let report: DiagnosticReport? = if attach {
+                    try await Diagnostics.shared.exportReport(userMessage: draftMessage)
                 } else {
                     nil
                 }
-                // Retain the prepared ZIP on a delivery failure: the person can share it or
-                // use the system Mail fallback without regenerating a different report.
                 if let report { export = report }
-                let reference = try await Diagnostics.shared.submit(kind: kind, message: message, email: email, report: report)
-                result = L.t("feedback.sent", reference)
-                message = ""; email = ""; includeDiagnostics = false
-            } catch { result = error.localizedDescription }
-            sending = false
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                let subject = "[SIRTONE] [\(draftKind.uppercased())] [iOS] [\(version)]" + (report.map { " [\($0.reportID)]" } ?? "")
+                let body = L.t("feedback.mail_body", draftMessage, draftEmail.isEmpty ? L.t("feedback.no_email") : draftEmail)
+                if canSendMail {
+                    let attachment = try report.map { try Data(contentsOf: $0.url) }
+                    mailDraft = FeedbackMailDraft(subject: subject, body: body, attachment: attachment, filename: report?.url.lastPathComponent)
+                } else {
+                    var components = URLComponents()
+                    components.scheme = "mailto"
+                    components.path = FeedbackMailDraft.recipient
+                    components.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
+                    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                    guard let url = components.url else {
+                        result = L.t("feedback.mail_unavailable", FeedbackMailDraft.recipient)
+                        return
+                    }
+                    openURL(url) { accepted in
+                        if !accepted {
+                            result = L.t("feedback.mail_unavailable", FeedbackMailDraft.recipient)
+                        } else if report != nil {
+                            result = L.t("feedback.mail_attach_manually")
+                        }
+                    }
+                }
+            } catch { result = L.t("feedback.export_failed") }
         }
     }
 
@@ -119,21 +140,29 @@ struct FeedbackView: View {
     }
 }
 
+private struct FeedbackMailDraft: Identifiable {
+    static let recipient = "sir.kov.mail@gmail.com"
+    let id = UUID()
+    let subject: String
+    let body: String
+    let attachment: Data?
+    let filename: String?
+}
+
 #if canImport(MessageUI)
 private struct MailComposer: UIViewControllerRepresentable {
-    let report: DiagnosticReport
-    let kind: String
-    let message: String
-    let email: String
+    let draft: FeedbackMailDraft
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> MFMailComposeViewController {
         let view = MFMailComposeViewController()
         view.mailComposeDelegate = context.coordinator
-        view.setToRecipients(["sir.kov.mail@gmail.com"])
-        view.setSubject(L.t("feedback.mail_subject", kind.uppercased(), report.reportID))
-        view.setMessageBody(L.t("feedback.mail_body", message, email.isEmpty ? L.t("feedback.no_email") : email), isHTML: false)
-        if let data = try? Data(contentsOf: report.url) { view.addAttachmentData(data, mimeType: "application/zip", fileName: report.url.lastPathComponent) }
+        view.setToRecipients([FeedbackMailDraft.recipient])
+        view.setSubject(draft.subject)
+        view.setMessageBody(draft.body, isHTML: false)
+        if let data = draft.attachment, let filename = draft.filename {
+            view.addAttachmentData(data, mimeType: "application/zip", fileName: filename)
+        }
         return view
     }
     func updateUIViewController(_: MFMailComposeViewController, context _: Context) {}

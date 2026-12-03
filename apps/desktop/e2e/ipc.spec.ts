@@ -486,38 +486,46 @@ test("bootstrap hydrates settings and the player in one call", async ({ page }) 
   expect(theme.at(-1)?.args).toEqual({ dark: true, palette: null });
 });
 
-test("feedback is explicit, keeps a failed draft, and sends only consented diagnostics", async ({
-  page,
-}) => {
+test("feedback opens a mail draft and exports diagnostics only with consent", async ({ page }) => {
   await mockTauri(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Настройки", exact: true }).click();
   await page.getByRole("button", { name: "Сообщить об ошибке" }).click();
   const dialog = page.getByRole("dialog", { name: "Обратная связь" });
-  const description = "Выход звука пропал после переключения устройства";
+  const description = "Выход звука пропал после переключения устройства\nA+B & C?";
   await dialog.locator("textarea").fill(description);
   await dialog.getByRole("switch", { name: "Приложить технический отчёт" }).click();
   await page.evaluate(() => {
     (window as unknown as { __mockOverride: Record<string, () => never> }).__mockOverride = {
-      feedback_submit: () => {
-        throw { code: "NetworkOffline", retryable: true, details: null };
+      diagnostics_export: () => {
+        throw { code: "Internal", retryable: false, details: null };
       },
     };
   });
-  await dialog.getByRole("button", { name: "Отправить" }).click();
-  await expect(dialog.getByText("Черновик сохранён.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Открыть письмо" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.locator("textarea")).toHaveValue(description);
-  await expect(dialog.getByRole("button", { name: "Открыть почтовое приложение" })).toBeVisible();
   await page.evaluate(() => {
     delete (window as unknown as { __mockOverride?: unknown }).__mockOverride;
   });
-  await dialog.getByRole("button", { name: "Отправить" }).click();
-  await expect(dialog.getByText("Номер обращения:")).toBeVisible();
-  const sent = await calls(page, "feedback_submit");
-  expect(sent).toHaveLength(2);
-  expect(sent[0]?.args).toMatchObject({
-    submission: { kind: "bug", message: description, includeDiagnostics: true },
-  });
+  await dialog.getByRole("button", { name: "Открыть письмо" }).click();
+  await expect(dialog.getByRole("status")).toContainText("C:/Temp/sirtone-report.zip");
+  const href = await dialog
+    .getByRole("link", { name: "Открыть письмо ещё раз" })
+    .getAttribute("href");
+  const mail = new URL(href ?? "");
+  expect(mail.protocol).toBe("mailto:");
+  expect(mail.pathname).toBe("sir.kov.mail@gmail.com");
+  expect(mail.searchParams.get("body")).toContain(description.replace(/\n/g, "\r\n"));
+  expect(mail.searchParams.get("body")).not.toContain("C:/Temp");
+  await expect(dialog.locator("textarea")).toHaveValue(description);
+  expect(await calls(page, "diagnostics_export")).toHaveLength(2);
+  expect(await calls(page, "feedback_submit")).toHaveLength(0);
+  await dialog.getByRole("switch", { name: "Приложить технический отчёт" }).click();
+  await dialog.getByRole("button", { name: "Открыть письмо" }).click();
+  await expect(dialog.getByRole("status")).toBeVisible();
+  await expect(dialog.getByRole("status")).not.toContainText("sirtone-report.zip");
+  expect(await calls(page, "diagnostics_export")).toHaveLength(2);
 });
 
 test("diagnostic identity reset stays local and explicit", async ({ page }) => {
@@ -569,12 +577,10 @@ test("commands go out, events come back, errors become a toast", async ({ page }
   await errorToast.getByRole("button", { name: "Сообщить об ошибке" }).click();
   const feedback = page.getByRole("dialog", { name: "Обратная связь" });
   await feedback.locator("textarea").fill("Не удалось продолжить воспроизведение.");
-  await feedback.getByRole("button", { name: "Отправить" }).click();
-  const feedbackCall = (await calls(page, "feedback_submit")).at(-1)?.args as {
-    submission: { errorCode: string | null };
-  };
-  expect(feedbackCall.submission.errorCode).toBe("DecodeFailed");
-  await feedback.getByRole("button", { name: "Закрыть" }).click();
+  await feedback.getByRole("button", { name: "Открыть письмо" }).click();
+  await expect(feedback.getByRole("status")).toBeVisible();
+  expect(await calls(page, "feedback_submit")).toHaveLength(0);
+  await feedback.getByRole("button", { name: "Отмена" }).first().click();
 
   await page.getByRole("button", { name: "Настройки" }).click();
   await page.getByRole("button", { name: "Светлая" }).click();
