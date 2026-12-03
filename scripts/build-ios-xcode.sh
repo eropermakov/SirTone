@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Archive the iPhone app with Xcode. Run after generating the core and mobile visualizer.
 set -euo pipefail
+trap 'echo "iOS archive failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 archive="${1:?pass an absolute .xcarchive output path}"
 build_number="${2:?pass a numeric Xcode build number}"
@@ -42,7 +43,7 @@ packages:
   SirTone:
     path: ../..
 targets:
-  SirTone:
+  SirToneDistribution:
     type: application
     platform: iOS
     sources:
@@ -55,15 +56,23 @@ targets:
         product: SirTone
     settings:
       base:
+        PRODUCT_NAME: SirTone
         PRODUCT_BUNDLE_IDENTIFIER: studio.serkov.sirtone.mobile
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+schemes:
+  SirToneDistribution:
+    build:
+      targets:
+        SirToneDistribution: all
+    archive:
+      config: Release
 YAML
 
 xcodegen generate --spec "$project_dir/project.yml" --project "$project_dir"
-xcodebuild -project "$project_dir/SirTone.xcodeproj" -scheme SirTone -configuration Release \
+xcodebuild -project "$project_dir/SirTone.xcodeproj" -scheme SirToneDistribution -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$archive" CODE_SIGNING_ALLOWED=NO \
   "MARKETING_VERSION=$version" "CURRENT_PROJECT_VERSION=$build_number" archive
 
