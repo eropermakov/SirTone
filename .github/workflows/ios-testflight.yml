@@ -1,0 +1,51 @@
+name: iOS TestFlight archive
+
+on:
+  push:
+    branches: [release/ios-testflight]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      RUST_MIN_STACK: 16777216
+      SIRTONE_IOS_SIM: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check Xcode and build application resources
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          node scripts/tokens.mjs --check-gen
+          pnpm install --frozen-lockfile
+          pnpm --dir apps/desktop build:mobile-viz
+      - name: Build Rust core and Swift bindings
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --target aarch64-apple-ios
+          bash scripts/build-ios-core.sh
+      - name: Check the Xcode archive
+        run: |
+          brew install xcodegen
+          bash scripts/build-ios-xcode.sh "$RUNNER_TEMP/SirTone.xcarchive" "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          ditto -c -k --keepParent "$RUNNER_TEMP/SirTone.xcarchive" "$RUNNER_TEMP/SirTone.xcarchive.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sirtone-ios-xcarchive
+          path: ${{ runner.temp }}/SirTone.xcarchive.zip
+          if-no-files-found: error
