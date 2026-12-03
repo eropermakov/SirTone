@@ -391,7 +391,7 @@ if (existsSync(corpus)) {
     check(
       "media controls show the track",
       smtcList.includes(playing),
-      smtcList.trim() || smtc.stderr,
+      `query exit ${smtc.status}, expected test track ${playing}`,
     );
     spawnSync(cli, ["smtc", "toggle", playing], { encoding: "utf8" });
     await sleep(600);
@@ -987,6 +987,7 @@ if (existsSync(corpus)) {
       maxGap: window.__sirtoneVizStats?.maxGapMs ?? 0,
       fps: window.__sirtoneWaves?.stats.fps ?? 0,
       drawn: window.__sirtoneWaves?.stats.drawn ?? 0,
+      visibility: document.visibilityState,
     }));
   await page.evaluate(() => {
     if (window.__sirtoneVizStats) window.__sirtoneVizStats.maxGapMs = 0;
@@ -998,7 +999,7 @@ if (existsSync(corpus)) {
   check(
     "viz: frames at ~60 Hz, max gap < 60 ms, waves drawn ≥ 30 FPS (P-12)",
     rate > 50 && v1.maxGap < 60 && v1.fps >= 30 && v1.drawn > v0.drawn,
-    `${rate.toFixed(1)} frames/s, max gap ${v1.maxGap.toFixed(1)} ms, ${v1.fps.toFixed(1)} FPS`,
+    `${rate.toFixed(1)} frames/s, max gap ${v1.maxGap.toFixed(1)} ms, ${v1.fps.toFixed(3)} FPS, ${v1.drawn - v0.drawn} draws, level ${settings().performance?.level}, ${v1.visibility}`,
   );
   await page.evaluate(() => window.__sirtoneWaves?.sample());
   await sleep(300);
@@ -1650,11 +1651,21 @@ if (existsSync(join(libDir, ".sirtone", "library.db"))) {
     return Object.fromEntries(rows.map((r) => [r.rel_path.split("/")[1], r.id]));
   };
   let dupCount = 0;
-  for (let i = 0; i < 90 && dupCount === 0; i++) {
+  let dupMap;
+  let expectedPair;
+  for (let i = 0; i < 90 && !expectedPair; i++) {
     await sleep(1000);
     dupCount = await invoke("duplicates_count", {});
+    if (dupCount === 0) continue;
+    dupMap = dupIds();
+    const { pairs } = await invoke("duplicates_list", {});
+    expectedPair = pairs.find(
+      (pair) =>
+        pair.class === "same_sound" &&
+        pair.a.track.id === dupMap["Утро.flac"] &&
+        pair.b.track.id === dupMap["Рассвет.mp3"],
+    );
   }
-  const dupMap = dupIds();
   // T3.7: the same analysis pass measured tempo and key (B1) of these 25 s melodies.
   const b1db = new DatabaseSync(join(libDir, ".sirtone", "library.db"), { readOnly: true });
   const b1 = b1db
@@ -1691,58 +1702,69 @@ if (existsSync(join(libDir, ".sirtone", "library.db"))) {
       b1.every((r) => r.bpm >= 70 && r.bpm <= 180 && /^\d{1,2}[AB]$/.test(r.key_camelot)),
     JSON.stringify(b1),
   );
-  const roadPl = (await invoke("playlists_list", {})).find((p) => p.name === "Дорога");
-  const oldId = dupMap["Утро.flac"];
-  const newId = dupMap["Рассвет.mp3"];
-  await invoke("feedback_like", { track: oldId, on: true });
-  await invoke("playlist_add", { id: roadPl.id, tracks: [oldId] });
-  await page.getByRole("navigation").getByRole("button", { name: "Настройки" }).click();
-  await page
-    .getByText(/^Дубли: /)
-    .locator("..")
-    .getByRole("button", { name: "Показать" })
-    .click();
-  const dupDialog = page.getByRole("dialog", { name: "Дубли" });
-  await dupDialog.waitFor({ timeout: 5000 });
-  // The list loads after the dialog opens.
-  const sameHeader = await dupDialog
-    .getByText(/Тот же звук/)
-    .waitFor({ timeout: 5000 })
-    .then(
-      () => 1,
-      () => 0,
+  const duplicateCheck =
+    "AT-05: «тот же звук» under other names found; «Заменить» moves ♡ and playlist, old file → Recycle Bin";
+  if (!expectedPair) {
+    const progress = await invoke("analysis_progress", {});
+    check(
+      duplicateCheck,
+      false,
+      `expected pair missing; ${dupCount} pending pairs; analysis ${JSON.stringify(progress)}`,
     );
-  const dupListed = await invoke("duplicates_list", {});
-  await dupDialog
-    .getByRole("listitem")
-    .filter({ hasText: "Рассвет (копия)" })
-    .getByRole("button", { name: "Заменить старый новым" })
-    .click();
-  await sleep(2500);
-  const dupDb = new DatabaseSync(join(libDir, ".sirtone", "library.db"), { readOnly: true });
-  const liked = dupDb
-    .prepare("SELECT count(*) AS n FROM feedback WHERE track_id = ? AND kind = 'like'")
-    .get(newId).n;
-  const inRoad = dupDb
-    .prepare("SELECT count(*) AS n FROM playlist_item WHERE playlist_id = ? AND track_id = ?")
-    .get(roadPl.id, newId).n;
-  const oldRow = dupDb.prepare("SELECT count(*) AS n FROM track WHERE id = ?").get(oldId).n;
-  const eveningPairs = dupDb
-    .prepare("SELECT count(*) AS n FROM duplicate_pair WHERE a = ? OR b = ?")
-    .get(dupMap["Вечер.flac"], dupMap["Вечер.flac"]).n;
-  dupDb.close();
-  await page.keyboard.press("Escape");
-  check(
-    "AT-05: «тот же звук» under other names found; «Заменить» moves ♡ and playlist, old file → Recycle Bin",
-    dupCount >= 1 &&
-      sameHeader === 1 &&
-      liked === 1 &&
-      inRoad === 1 &&
-      oldRow === 0 &&
-      !existsSync(join(dupDir, "Утро.flac")) &&
-      eveningPairs === 0,
-    `header ${sameHeader}, pairs ${dupCount} (${dupListed.pairs.map((p) => `${p.class} ${p.a.track.title}↔${p.b.track.title}`).join("; ")}), ♡ ${liked}, playlist ${inRoad}, old row ${oldRow}, file ${existsSync(join(dupDir, "Утро.flac"))}, «Вечер» pairs ${eveningPairs}`,
-  );
+  } else {
+    const roadPl = (await invoke("playlists_list", {})).find((p) => p.name === "Дорога");
+    const oldId = dupMap["Утро.flac"];
+    const newId = dupMap["Рассвет.mp3"];
+    await invoke("feedback_like", { track: oldId, on: true });
+    await invoke("playlist_add", { id: roadPl.id, tracks: [oldId] });
+    await page.getByRole("navigation").getByRole("button", { name: "Настройки" }).click();
+    await page
+      .getByText(/^Дубли: /)
+      .locator("..")
+      .getByRole("button", { name: "Показать" })
+      .click();
+    const dupDialog = page.getByRole("dialog", { name: "Дубли" });
+    await dupDialog.waitFor({ timeout: 5000 });
+    // The list loads after the dialog opens.
+    const sameHeader = await dupDialog
+      .getByText(/Тот же звук/)
+      .waitFor({ timeout: 5000 })
+      .then(
+        () => 1,
+        () => 0,
+      );
+    const dupListed = await invoke("duplicates_list", {});
+    await dupDialog
+      .getByRole("listitem")
+      .filter({ hasText: "Рассвет (копия)" })
+      .getByRole("button", { name: "Заменить старый новым" })
+      .click();
+    await sleep(2500);
+    const dupDb = new DatabaseSync(join(libDir, ".sirtone", "library.db"), { readOnly: true });
+    const liked = dupDb
+      .prepare("SELECT count(*) AS n FROM feedback WHERE track_id = ? AND kind = 'like'")
+      .get(newId).n;
+    const inRoad = dupDb
+      .prepare("SELECT count(*) AS n FROM playlist_item WHERE playlist_id = ? AND track_id = ?")
+      .get(roadPl.id, newId).n;
+    const oldRow = dupDb.prepare("SELECT count(*) AS n FROM track WHERE id = ?").get(oldId).n;
+    const eveningPairs = dupDb
+      .prepare("SELECT count(*) AS n FROM duplicate_pair WHERE a = ? OR b = ?")
+      .get(dupMap["Вечер.flac"], dupMap["Вечер.flac"]).n;
+    dupDb.close();
+    await page.keyboard.press("Escape");
+    check(
+      duplicateCheck,
+      dupCount >= 1 &&
+        sameHeader === 1 &&
+        liked === 1 &&
+        inRoad === 1 &&
+        oldRow === 0 &&
+        !existsSync(join(dupDir, "Утро.flac")) &&
+        eveningPairs === 0,
+      `header ${sameHeader}, pairs ${dupCount} (${dupListed.pairs.map((p) => `${p.class} ${p.a.track.title}↔${p.b.track.title}`).join("; ")}), ♡ ${liked}, playlist ${inRoad}, old row ${oldRow}, file ${existsSync(join(dupDir, "Утро.flac"))}, «Вечер» pairs ${eveningPairs}`,
+    );
+  }
   // The rest of the fixtures leave (the later checks count tracks).
   rmSync(dupDir, { recursive: true, force: true });
   await waitTracks(before + 1, 8000);
@@ -2488,14 +2510,13 @@ if (existsSync(join(libDir, ".sirtone", "library.db")) && existsSync(cli)) {
   ])
     .stdout.toString()
     .trim();
-  const seen = spawnSync(cli, ["smtc"], { encoding: "utf8" }).stdout.trim();
   const tog = spawnSync(cli, ["smtc", "toggle", playingNow], { encoding: "utf8" });
   await sleep(700);
   const st2 = await invoke("playback_snapshot", {});
   check(
     "✕ hides; media controls still pause",
     afterClose === "hidden" && st2.state === "paused",
-    `${afterClose}, ${st2.state}; want «${playingNow}»; toggle exit ${tog.status} ${tog.stderr}; smtc: ${seen}`,
+    `${afterClose}, ${st2.state}; want «${playingNow}»; toggle exit ${tog.status}`,
   );
 } else if (existsSync(join(libDir, ".sirtone", "library.db"))) {
   console.log("SKIP  closed-window media-controls check (sirtone-cli is not built)");
