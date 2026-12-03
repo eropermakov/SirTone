@@ -24,6 +24,8 @@ version="$(jq -er .version "$repo/apps/desktop/src-tauri/tauri.conf.json")"
 revision="$(git -C "$repo" rev-parse --short=12 HEAD)"
 plist="$project_dir/Info.plist"
 cp Support/SirTone-Info.plist "$plist"
+cp Support/PrivacyInfo.xcprivacy "$project_dir/PrivacyInfo.xcprivacy"
+plutil -lint "$project_dir/PrivacyInfo.xcprivacy"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string $build_number" "$plist"
 /usr/libexec/PlistBuddy -c "Set :SirToneReleaseChannel beta" "$plist"
@@ -46,6 +48,8 @@ targets:
     sources:
       - Link.c
       - Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: SirTone
         product: SirTone
@@ -65,6 +69,7 @@ xcodebuild -project "$project_dir/SirTone.xcodeproj" -scheme SirTone -configurat
 app="$archive/Products/Applications/SirTone.app"
 test -x "$app/SirTone"
 test -f "$app/Assets.car"
+plutil -lint "$app/PrivacyInfo.xcprivacy"
 test -n "$(find "$app" -type f -name mobile-viz.js -print -quit)"
 test -n "$(find "$app" -type f -name Geologica.ttf -print -quit)"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
