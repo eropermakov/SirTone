@@ -6,7 +6,7 @@
 
 `SIRTONE → HTTPS Feedback API → SMTP submission over TLS → sir.kov.mail@gmail.com`
 
-Клиент не содержит пароль Gmail, SMTP-пароль или адрес получателя. API принимает только `POST /v1/feedback/reports`, а получатель задаётся переменной окружения сервера. Входной JSON содержит тип, сообщение, опциональный email, Report ID, платформу, версию и опциональный ZIP как base64. Сервер не распаковывает ZIP. Windows-клиент читает endpoint исключительно из deployment environment `SIRTONE_FEEDBACK_API_URL`; значение обязано начинаться с `https://`. В текущей development-сборке отсутствие этой переменной честно оставляет черновик и ZIP локально.
+Клиент не содержит пароль Gmail или SMTP-пароль. API принимает только `POST /v1/feedback/reports`. Получателя для HTTPS-сценария определяет сервер. Входной JSON содержит тип, сообщение, опциональный email, Report ID, платформу, версию и опциональный ZIP как base64. Сервер не распаковывает ZIP. Windows-клиент читает endpoint исключительно из deployment environment `SIRTONE_FEEDBACK_API_URL`; значение обязано начинаться с `https://`. При отсутствии этой переменной черновик и ZIP остаются локально.
 
 iOS читает только `SirToneFeedbackAPIURL` из финального Info.plist; пустое значение отключает HTTPS-отправку, но не экспорт/Share Sheet/Mail fallback. Перед archive/re-signing подставьте утверждённый полный `https://…/v1/feedback/reports` через закрытую build-конфигурацию, а не через Git. Это значение не является секретом, но менять его может только владелец релизной конфигурации.
 
@@ -42,6 +42,12 @@ FEEDBACK_AUDIT_SALT=generate-a-long-random-secret-in-the-secret-manager
 ```
 
 Сервис запускается `node services/feedback-api/src/index.mjs`. В production SMTP должен использовать implicit TLS. `FEEDBACK_SMTP_SECURE=false` допустим только для `localhost` вместе с `FEEDBACK_ALLOW_INSECURE_LOCAL_SMTP=true`, исключительно в тесте.
+
+### Существующий Gmail-ящик для ограниченной беты
+
+`sir.kov.mail@gmail.com` подходит как фиксированный получатель для любого настроенного SMTP-провайдера. Для ограниченной беты можно использовать и исходящий SMTP Gmail, если Google разрешает пароль приложения для аккаунта отправителя. Укажите `FEEDBACK_SMTP_HOST=smtp.gmail.com`, `FEEDBACK_SMTP_PORT=465` и `FEEDBACK_SMTP_SECURE=true`. В `FEEDBACK_SMTP_USERNAME` и `FEEDBACK_SMTP_FROM` укажите адрес аккаунта отправителя. `FEEDBACK_SMTP_PASSWORD` задайте в хранилище секретов хостинга. Для пароля приложения Google требует двухэтапную аутентификацию. [Пароли приложений Google](https://support.google.com/accounts/answer/185833) · [Настройки SMTP Gmail](https://developers.google.com/workspace/gmail/imap/imap-smtp)
+
+Хостинг для этого сценария должен принимать HTTPS-запросы, сохранять файл дедупликации между перезапусками и разрешать исходящее соединение на TCP 465. После настройки отправьте тест с ZIP и проверьте письмо, вложение и `Reply-To` в ящике поддержки. Пока HTTPS-сервис недоступен, пользователи могут сохранить ZIP и отправить его письмом вручную.
 
 Перед открытием endpoint необходимо:
 
