@@ -1,6 +1,6 @@
 ﻿# Publishes a prototype (FR-UPD-002/003, docs/07 §9.3, D-76): signed build -> GitHub prerelease ->
 # the update channel's latest.json -> a copy of the installer on the owner's desktop.
-# Installed copies of Сиртон pick the new version up by themselves (60 s after start, then daily).
+# Installed copies check their own channel after 30 seconds, then every 30 minutes.
 #
 # Usage (clean tree, HEAD pushed, version already bumped in Cargo.toml/tauri.conf.json/package.json):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 -Proto 14 -Notes notes.md
