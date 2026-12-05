@@ -36,12 +36,13 @@ struct NowPlayingView: View {
                 .padding(.horizontal, M.space8)
                 .padding(.bottom, M.space6)
                 .frame(width: geo.size.width, height: geo.size.height)
-                .background { background }
+                .background { background(compact: geo.size.width > geo.size.height) }
         }
         .foregroundStyle(Color.white)
-        // The dismiss drag must observe, rather than replace, Slider's own pan gesture. A
-        // regular parent gesture made the first drag on the timeline get consumed here.
-        .simultaneousGesture(DragGesture().onEnded { g in if g.translation.height > 120 { dismiss() } })
+        .onChange(of: playback.current?.id) { _, _ in
+            isScrubbing = false
+            scrubbing = nil
+        }
         .fullScreenCover(isPresented: $showViz) { VizView() }
         .manageHost(active: !showViz)
         .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
@@ -52,8 +53,6 @@ struct NowPlayingView: View {
 
     private var playerHeader: some View {
         ZStack {
-            Capsule().fill(Color.white.opacity(0.4)).frame(width: 40, height: 5)
-                .accessibilityHidden(true)
             // F22: the visualiser; not in «Только музыка» (D-147).
             if !app.musicOnly {
                 HStack {
@@ -79,6 +78,7 @@ struct NowPlayingView: View {
                     .accessibilityLabel(L.t("viz.open"))
                 }
             }
+            closeHandle
         }
         .padding(.top, M.space2)
     }
@@ -101,18 +101,14 @@ struct NowPlayingView: View {
     /// The same controls, not a second player: only the arrangement changes when a phone is
     /// wider than tall (D-177). The reserve above keeps the header and every 44 pt action visible.
     private func landscapeLayout(_ size: CGSize) -> some View {
-        let side = min(size.width * 0.38, size.height - M.tapWeb - M.space8 * 2 - M.space3)
+        let side = min(size.width * 0.38, size.height - M.tapWeb - M.space6 - M.space3)
         return VStack(spacing: M.space3) {
-            playerHeader
+            closeHandle
             HStack(spacing: M.space8) {
                 cover(max(0, side))
                 VStack(alignment: .leading, spacing: M.space3) {
-                    OutputDeviceLine(device: output)
-                    Spacer(minLength: 0)
-                    titles
-                    progress
+                    trackHeading(showArtist: false)
                     controls.frame(maxWidth: .infinity)
-                    secondary
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -120,9 +116,22 @@ struct NowPlayingView: View {
         }
     }
 
-    private var background: some View {
+    private var closeHandle: some View {
+        Button { dismiss() } label: {
+            Capsule().fill(Color.white.opacity(0.4)).frame(width: 40, height: 5)
+                .frame(width: M.tapWeb, height: M.tapWeb)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.t("player.close"))
+        .simultaneousGesture(DragGesture().onEnded { gesture in
+            if gesture.translation.height > 60 { dismiss() }
+        })
+    }
+
+    private func background(compact: Bool) -> some View {
         // «Только музыка» keeps the cover only (D-147); otherwise as chosen (D-166).
-        let bg = app.musicOnly ? "cover" : playerBackground
+        let bg = app.musicOnly || compact ? "cover" : playerBackground
         return ZStack {
             p.bgBase
             if bg != "none" {
@@ -164,18 +173,22 @@ struct NowPlayingView: View {
         // timeline, transport controls, menu, or the vertical dismiss gesture.
         .gesture(DragGesture(minimumDistance: 30).onEnded { gesture in
             guard abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
-            if gesture.translation.width < 0 { playback.next() } else { playback.previous() }
+            if gesture.translation.width < 0 { playback.next() } else { playback.previous(restart: false) }
         })
         .accessibilityHidden(true)
     }
 
-    private var titles: some View {
+    private var titles: some View { trackHeading(showArtist: true) }
+
+    private func trackHeading(showArtist: Bool) -> some View {
         HStack(alignment: .center, spacing: M.space3) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: playback.current?.track.title ?? "")
                     .font(.sirtone(Ty.shelfTitle, relativeTo: .title2)).lineLimit(1)
-                Text(verbatim: playback.current?.track.artists ?? "")
-                    .font(.sirtone(Ty.body)).opacity(0.7).lineLimit(1)
+                if showArtist {
+                    Text(verbatim: playback.current?.track.artists ?? "")
+                        .font(.sirtone(Ty.body)).opacity(0.7).lineLimit(1)
+                }
             }
             Spacer()
             // The track's menu in the player too (D-165).
@@ -221,7 +234,7 @@ struct NowPlayingView: View {
                     if editing {
                         // Freeze the shown value before the player timer emits another tick.
                         isScrubbing = true
-                        scrubbing = Double(playback.positionMs)
+                        if scrubbing == nil { scrubbing = Double(playback.positionMs) }
                     } else if isScrubbing, let value = scrubbing {
                         // UIKit sends one editing-end per drag; do one seek only at release.
                         isScrubbing = false

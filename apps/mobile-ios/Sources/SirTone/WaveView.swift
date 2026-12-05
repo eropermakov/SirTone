@@ -26,7 +26,10 @@ struct WaveView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: M.space8) {
                     VStack(alignment: .leading, spacing: M.space1) {
-                        PageTitle(text: greeting)
+                        PageTitle(text: L.t("wave.title"))
+                        Text(verbatim: greeting)
+                            .font(.sirtone(Ty.body))
+                            .foregroundStyle(p.textSecondary)
                         if app.wave != nil { ContextLine(ctx: app.context) }
                     }
                     if (app.counts?.tracks ?? 0) == 0 {
@@ -46,16 +49,6 @@ struct WaveView: View {
             }
             .background(p.bgLayer)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // S01: the wave's settings icon in the corner; in the accent while a filter is on
-                    // (one long-standing symbol: a wrong name would draw nothing).
-                    Button { tuning = true } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .foregroundStyle(app.tuning.isEmpty ? p.icon : p.accent.text)
-                    }
-                    .accessibilityLabel(L.t("tune.title"))
-                    .disabled(app.wave == nil)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     // «⋯» next to the settings (D-147): extra functions live here, not on the screen.
                     Menu {
@@ -79,18 +72,28 @@ struct WaveView: View {
 
     /// The brand panel with the screen's only Primary action (DESIGN.md §9 Panel).
     private var start: some View {
-        VStack(alignment: .leading, spacing: M.space4) {
-            Text(verbatim: L.t("wave.title"))
-                .font(.sirtone(Ty.shelfTitle, relativeTo: .title2))
-                .foregroundStyle(p.onPrimary)
+        let currentIsWave = playback.current?.fromWave == true && playback.waveOn
+        let wavePlaying = currentIsWave && playback.playing
+        return VStack(alignment: .leading, spacing: M.space4) {
             Text(verbatim: L.t("wave.subtitle"))
                 .font(.sirtone(Ty.body))
                 .foregroundStyle(p.onPrimary.opacity(0.8))
-            PrimaryButton(
-                title: playback.waveOn && playback.playing ? L.t("wave.playing") : L.t("wave.start"),
-                icon: "play.fill"
-            ) {
-                if playback.waveOn && playback.current != nil { playback.toggle() } else { app.startWave() }
+            HStack(spacing: M.space3) {
+                PrimaryButton(
+                    title: L.t(wavePlaying ? "wave.playing" : currentIsWave ? "wave.paused" : "wave.start"),
+                    icon: wavePlaying ? "pause.fill" : "play.fill"
+                ) {
+                    if currentIsWave { playback.toggle() } else { app.startWave() }
+                }
+                Button { tuning = true } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle(p.onPrimary)
+                        .frame(width: M.tapWeb, height: M.tapWeb)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.t("tune.title"))
+                .accessibilityAddTraits(app.tuning.isEmpty ? [] : .isSelected)
             }
             .disabled(app.wave == nil)
         }

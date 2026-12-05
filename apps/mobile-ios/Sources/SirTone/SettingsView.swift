@@ -25,6 +25,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                PageTitle(text: L.t("settings.title"))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 // The PC's sections (D-148): sound, the wave, the context.
                 Section {
                     NavigationLink { SoundSettingsView() } label: {
@@ -152,7 +155,6 @@ struct SettingsView: View {
             } message: {
                 Text(verbatim: L.t("storage.keep.confirm"))
             }
-            .navigationTitle(L.t("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

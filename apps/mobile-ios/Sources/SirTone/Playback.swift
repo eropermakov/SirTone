@@ -196,9 +196,10 @@ final class Playback: ObservableObject {
         }
     }
 
-    func previous() {
+    func previous(restart: Bool = true) {
         guard let i = index else { return }
-        if positionMs > 3_000 || i == 0 { seek(to: 0); return }
+        if restart && (positionMs > 3_000 || i == 0) { seek(to: 0); return }
+        guard i > 0 else { return }
         logCurrent(skipped: true)
         open(at: i - 1)
     }
