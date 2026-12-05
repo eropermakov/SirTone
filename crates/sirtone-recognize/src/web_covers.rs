@@ -63,12 +63,9 @@ pub fn itunes_pick(json: &[u8], artist: &str, album: &str) -> Option<String> {
     })
 }
 
-/// Deezer artist search: `search/artist?q=…` (D-173).
+/// Deezer artist search takes the name as free text. `artist:"…"` can miss the exact artist here.
 pub fn deezer_artist_path(artist: &str, encode: impl Fn(&str) -> String) -> String {
-    format!(
-        "search/artist?q={}&limit=5",
-        encode(&format!("artist:\"{artist}\""))
-    )
+    format!("search/artist?q={}&limit=5", encode(artist))
 }
 
 /// Require one exact normalized name and reject ambiguous same-name results.
@@ -188,8 +185,8 @@ mod tests {
     fn request_paths_are_encoded_queries() {
         let enc = |q: &str| q.replace(' ', "+");
         assert_eq!(
-            deezer_artist_path("Кино", enc),
-            "search/artist?q=artist:\"Кино\"&limit=5"
+            deezer_artist_path("Daft Punk", enc),
+            "search/artist?q=Daft+Punk&limit=5"
         );
         assert!(
             deezer_track_path("A", "B", enc).starts_with("search/track?q=artist:\"A\"+track:\"B\"")
