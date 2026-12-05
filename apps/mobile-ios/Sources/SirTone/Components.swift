@@ -265,6 +265,7 @@ struct EmptyState: View {
 /// and the person's default marked.
 struct QualityDialog: ViewModifier {
     @Binding var isPresented: Bool
+    let cancel: () -> Void
     let choose: (String) -> Void
     @EnvironmentObject private var app: AppModel
 
@@ -273,14 +274,18 @@ struct QualityDialog: ViewModifier {
             ForEach(["original", "economy", "max"], id: \.self) { q in
                 Button(L.t("quality.\(q)") + (app.addQuality == q ? " ✓" : "")) { choose(q) }
             }
-            Button(L.t("library.cancel"), role: .cancel) {}
+            Button(L.t("library.cancel"), role: .cancel, action: cancel)
         }
     }
 }
 
 extension View {
-    func qualityDialog(isPresented: Binding<Bool>, choose: @escaping (String) -> Void) -> some View {
-        modifier(QualityDialog(isPresented: isPresented, choose: choose))
+    func qualityDialog(
+        isPresented: Binding<Bool>,
+        cancel: @escaping () -> Void = {},
+        choose: @escaping (String) -> Void
+    ) -> some View {
+        modifier(QualityDialog(isPresented: isPresented, cancel: cancel, choose: choose))
     }
 }
 #endif

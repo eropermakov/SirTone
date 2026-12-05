@@ -38,7 +38,27 @@ struct RootView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var phase
     @State private var expanded = false
+    @State private var choosingShareQuality = false
+    @State private var sharedBatch: [URL] = []
     @AppStorage("onboarded") private var onboarded = false
+
+    private var canShowSharedImport: Bool {
+        phase == .active && onboarded && !expanded && !app.autoScreenPresented
+            && app.library != nil && !app.importing && !app.pendingImport.isEmpty
+    }
+
+    private func showSharedImportIfReady() {
+        guard canShowSharedImport, !choosingShareQuality else { return }
+        sharedBatch = app.pendingImport
+        choosingShareQuality = true
+    }
+
+    private func finishSharedImport(quality: String? = nil) {
+        let files = sharedBatch
+        sharedBatch = []
+        app.pendingImport.removeAll { files.contains($0) }
+        if let quality { app.importURLs(files, quality: quality) }
+    }
 
     var body: some View {
         let p = app.palette(system: system, contrast: contrast)
@@ -61,13 +81,14 @@ struct RootView: View {
         .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) {
             OnboardingView().environment(\.palette, p)
         }
-        .qualityDialog(isPresented: Binding(
-            get: { onboarded && !expanded && app.library != nil && !app.importing && !app.pendingImport.isEmpty },
-            set: { if !$0 { app.pendingImport = [] } }
-        )) { q in
-            let urls = app.pendingImport
-            app.pendingImport = []
-            app.importURLs(urls, quality: q)
+        .qualityDialog(isPresented: $choosingShareQuality, cancel: { finishSharedImport() }) { q in
+            finishSharedImport(quality: q)
+        }
+        .onChange(of: canShowSharedImport, initial: true) { _, ready in
+            if ready { showSharedImportIfReady() }
+        }
+        .onChange(of: app.pendingImport) { _, _ in
+            if sharedBatch.isEmpty { showSharedImportIfReady() }
         }
         .onAppear {
             app.setAppForeground(phase == .active)
