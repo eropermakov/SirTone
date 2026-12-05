@@ -95,7 +95,7 @@ struct AutoPlayerView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: M.space8) {
-                Button(action: playback.previous) {
+                Button { playback.previous() } label: {
                     Image(systemName: "backward.fill").frame(width: 64, height: 64)
                 }
                 .accessibilityLabel(L.t("player.previous"))
