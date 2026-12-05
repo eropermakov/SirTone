@@ -25,6 +25,9 @@ final class ContextService: NSObject, ObservableObject, CLLocationManagerDelegat
     @Published private(set) var scene: String?
     /// The Bluetooth output right now (to offer «Это машина»).
     @Published private(set) var bluetoothName: String?
+    /// The route identifier currently offered for explicit car confirmation. Display names such as
+    /// `BT AUDIO` are not identifiers and must never restore a car decision (D-180).
+    @Published private(set) var bluetoothRouteID: String?
 
     private let d = UserDefaults.standard
     private let rules = contextRules()
@@ -133,31 +136,33 @@ final class ContextService: NSObject, ObservableObject, CLLocationManagerDelegat
 
     // MARK: Car (the audio route)
 
-    private var carNames: [String] {
-        get { d.stringArray(forKey: "carNames") ?? [] }
-        set { d.set(newValue, forKey: "carNames") }
+    private var carRouteIDs: [String] {
+        get { d.stringArray(forKey: "carRouteIDs") ?? [] }
+        set { d.set(newValue, forKey: "carRouteIDs") }
     }
 
     private func routeChanged() {
         let outs = AVAudioSession.sharedInstance().currentRoute.outputs
-        bluetoothName = outs.first { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }?.portName
+        let bluetooth = outs.first { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
+        bluetoothName = bluetooth?.portName
+        bluetoothRouteID = bluetooth?.uid
         apply()
     }
 
     private var inCar: Bool {
         guard useCar else { return false }
         let outs = AVAudioSession.sharedInstance().currentRoute.outputs
-        return outs.contains { $0.portType == .carAudio || carNames.contains($0.portName) }
+        return outs.contains { $0.portType == .carAudio || carRouteIDs.contains($0.uid) }
     }
 
     /// «Это машина» for the current Bluetooth output (Spotify cannot, `01d` M54).
     func markCar(_ on: Bool) {
-        guard let name = bluetoothName else { return }
-        carNames = on ? Array(Set(carNames + [name])) : carNames.filter { $0 != name }
+        guard let routeID = bluetoothRouteID else { return }
+        carRouteIDs = on ? Array(Set(carRouteIDs + [routeID])) : carRouteIDs.filter { $0 != routeID }
         apply()
     }
 
-    var currentIsCar: Bool { bluetoothName.map { carNames.contains($0) } ?? false }
+    var currentIsCar: Bool { bluetoothRouteID.map { carRouteIDs.contains($0) } ?? false }
 
     // MARK: Places (D-150: asked, never decided silently)
 

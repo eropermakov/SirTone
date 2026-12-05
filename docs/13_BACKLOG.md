@@ -333,6 +333,27 @@
 | T10.6 ✅ local test / отдельное развёртывание | Feedback API, тестовый SMTP-транспорт, rate-limit, ZIP-валидация и дедупликация | FB-003 | T10.3 | L | Локальный end-to-end тест создаёт письмо. Сценарий через клиент пользователя работает без развёртывания API |
 | T10.7 partial | Бета-документация, проверка установщика/обновлений и ручные чек-листы | — | T10.1–T10.6 | M | Есть BETA_READINESS, DIAGNOSTICS, FEEDBACK_DELIVERY, MANUAL_ACCEPTANCE и RELEASE_CHECKLIST |
 
+## Этап 11 — SIRTONE Auto (D-187, принято владельцем 2026-11-18; номер переназначен при интеграции)
+
+> Основа — `02` §27.1a, `mobile/auto.md`, D-187. Первым выполняется P0; P1 не выпускается и Windows-хаб не обновляется, пока P0 не подтвердит route/interruption контракт на реальном iPhone. Каждая строка ведёт четыре независимых статуса: код / автоматические тесты / iPhone / публикация.
+
+| ID | Задача | Готово, когда |
+|---|---|---|
+| A0.1 | Сверка ветки, документов и мобильных регрессий | подтверждены базовый Playback, landscape, background и Lock Screen; расхождения записаны |
+| A0.2 | Спайк AudioRouteMonitor | реальные BT-наушники, две машины/колонка, USB/DAC и зарядка дают протоколы `portType`, `uid`, name, reason, sample rate; нет вывода о машине из BLE-name |
+| A0.3 | Контракт interruption/route-loss | доказаны pause/resume/duck и запрет нежелательного динамика; `pausedByUser` отделён от interruption |
+| A0.4 | Feature flags и регрессия обычного плеера | каждый флаг выключает только Auto-функцию; baseline Playback работает |
+| A1.1 | Rust Auto contracts, reducer, fixtures | детерминированный state machine, generation ID, precedence и property/unit tests |
+| A1.2 | Swift AudioRouteMonitor и actor-интеграция | callbacks не трогают SQLite/audio graph; late route results игнорируются |
+| A1.3 | Профили и «Гараж» | personal/remembered/ephemeral/generic, миграции, каршеринг не оставляет matcher |
+| A1.4 | Вход, выход, banner и AutoPlayerView | US-01…US-09 и US-13…US-14 проходят; portrait/landscape не теряют позицию |
+| A1.5 | Auto Wave | driving-context не заменяет очередь без согласия; «Для всех» изолирован |
+| A1.6 | Quick sound и Auto Tune Quick | существующий DSP с ramp, headroom validation, без тестового сигнала/микрофона |
+| A1.7 | Матрица и отчёт P1 | AT-01…AT-25: code/tests/iPhone/publication отмечены раздельно; P95 и ограничения зафиксированы |
+| A2.1 | Auto Tune Acoustic эксперимент | только после P1 и измерений реальных маршрутов; отдельный feature gate |
+| A3.1 | CarPlay adapter | только после entitlement/provisioning; Apple templates, не iPhone UI |
+| A3.2 | Android Auto | только после полноценного Android-клиента и Media3 implementation |
+
 ## Идеи вне плана (после этапа 7)
 
 > Не в ТЗ и не в этапах. Взять в работу — только по слову владельца и по процессу `12` §1.1: референсы в `01*` → правка `02`/`10`/`13` + CHANGELOG → подтверждение → спайк → код.
@@ -348,6 +369,8 @@
 ### Требования → задачи (все M-требования покрыты)
 
 > **Этап 8 (3.0):** FR-MOB-001…014, FR-HUB-001…007, FR-XFER-001…004 и MAT-01…MAT-18 трассируются в задачи M0.1…M7.2 по колонке «Готово, когда» таблицы «Этап 8» и по ссылкам MR §N в `02` §27; отдельная таблица — после подтверждения М0.
+
+> **Этап 10 (4.0):** FR-AUTO-001…011 трассируются в A0.1…A3.2; аппаратная матрица — `mobile/auto.md` §9. Публикация допускается только после A1.7.
 
 | FR | Задачи |
 |---|---|
