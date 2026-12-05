@@ -1093,6 +1093,44 @@ impl Playback {
         self.queue_edited();
     }
 
+    /// Accept an asynchronous refill only while the current queue still belongs to «Мой поток».
+    pub fn append_wave(&self, items: Vec<QueueItem>) {
+        let step = {
+            let mut queue = self.queue();
+            if queue
+                .current()
+                .is_none_or(|item| item.source != PlaySource::Wave)
+            {
+                return;
+            }
+            queue.append(items)
+        };
+        self.start_if_new(step);
+        self.queue_edited();
+    }
+
+    /// Keep the loaded file and decoder while handing the remaining queue to track radio.
+    pub fn keep_radio_seed(&self, seed: u32) -> bool {
+        let mut queue = self.queue();
+        if queue.current().and_then(|item| item.track_id) != Some(seed) {
+            return false;
+        }
+        let position = queue.position();
+        for at in (position + 1..queue.len()).rev() {
+            queue.remove(at);
+        }
+        queue.update(|item| {
+            if item.track_id != Some(seed) {
+                return false;
+            }
+            item.source = PlaySource::Hybrid;
+            true
+        });
+        drop(queue);
+        self.queue_edited();
+        true
+    }
+
     /// An empty queue starts playing what was added.
     fn start_if_new(&self, step: Step<QueueItem>) {
         if let Step::Play(item) = step {

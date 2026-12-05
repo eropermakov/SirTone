@@ -665,7 +665,9 @@ fn worker(app: &AppHandle, rx: &Receiver<Cmd>, pending: &AtomicBool) {
                     match ids
                         .and_then(|ids| items_for(&app.state::<Library>(), &ids, PlayContext::Wave))
                     {
-                        Ok(items) if !items.is_empty() => app.state::<Playback>().append(items),
+                        Ok(items) if !items.is_empty() => {
+                            app.state::<Playback>().append_wave(items)
+                        }
                         Ok(_) => {}
                         Err(e) => {
                             tracing::warn!(target: "sirtone::wave", code = ?e.code, "refill failed");

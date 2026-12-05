@@ -447,15 +447,13 @@ pub fn wave_by(app: AppHandle, kind: WaveBy, id: u32) -> Result<(), AppError> {
     let playback = app.state::<Playback>();
     let snapshot = playback.snapshot();
     if snapshot.track_id == Some(first)
-        && playback.current_track_id() == Some(first)
         && matches!(
             snapshot.state,
             crate::playback::PlaybackState::Playing | crate::playback::PlaybackState::Paused
         )
+        && playback.keep_radio_seed(first)
     {
-        // Replacing the current queue would load the file again and reset playback to zero.
-        // Keep the item under the playhead and let the radio worker replace only what follows.
-        playback.drop_upcoming(|_| true);
+        // The playing decoder stays in place while the radio worker fills the queue.
     } else {
         let items = items_with_source(&lib, &[first], PlaySource::Hybrid)?;
         playback.play_queue(items, 0);
