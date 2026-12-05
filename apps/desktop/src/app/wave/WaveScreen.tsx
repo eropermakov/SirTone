@@ -10,6 +10,7 @@ import {
   Moon,
   MoreHorizontal,
   Pencil,
+  Radio,
   Shuffle,
   SlidersHorizontal,
   Trash2,
@@ -32,7 +33,14 @@ import {
   trackFeedback,
 } from "@/shared/ipc/feedback";
 import { focusStart } from "@/shared/ipc/focus";
-import { allTrackIds, playTracks, trackDetails, waveStart, waveWhy } from "@/shared/ipc/library";
+import {
+  allTrackIds,
+  playTracks,
+  trackDetails,
+  waveBy,
+  waveStart,
+  waveWhy,
+} from "@/shared/ipc/library";
 import { next, type PlaybackSnapshot, prev, setShuffle, togglePlay } from "@/shared/ipc/playback";
 import { getSettings, patchSettings } from "@/shared/ipc/settings";
 import { sleepStart } from "@/shared/ipc/sleep";
@@ -267,6 +275,16 @@ export function WaveScreen({ snap, onGo }: { snap: PlaybackSnapshot; onGo: GoTo 
       })
       .catch(() => notify(t("wave.failed")));
   const items: MenuItem[] = [
+    ...(id == null
+      ? []
+      : [
+          {
+            id: "waveTrack",
+            label: t("trackMenu.waveTrack"),
+            icon: Radio,
+            onSelect: () => void waveBy("track", id).catch(() => notify(t("trackMenu.waveFailed"))),
+          },
+        ]),
     ...(snap.inWave
       ? [{ id: "why", label: t("wave.whyMenu"), icon: HelpCircle, onSelect: () => void why() }]
       : []),

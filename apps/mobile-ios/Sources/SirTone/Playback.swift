@@ -65,6 +65,16 @@ final class Playback: ObservableObject {
     private var failures = 0
     private weak var model: AppModel?
     private var refilling = false
+    private var queueGeneration = UUID()
+    private var radioSeed: Int64?
+    private var continues: Bool { waveOn || radioSeed != nil }
+
+    private func changeQueueSource(radio: Int64? = nil, wave: Bool = false) {
+        queueGeneration = UUID()
+        refilling = false
+        radioSeed = radio
+        waveOn = wave
+    }
 
     init() {
         setUpCommands()
@@ -93,7 +103,7 @@ final class Playback: ObservableObject {
         guard !tracks.isEmpty else { return }
         finishMix()
         logCurrent(skipped: true)
-        waveOn = false
+        changeQueueSource()
         var list = tracks
         var first = min(max(start, 0), list.count - 1)
         if shuffled { list.shuffle(); first = 0 }
@@ -104,17 +114,31 @@ final class Playback: ObservableObject {
     func startWave() {
         guard let wave = model?.wave, let lib = model?.library else { return }
         logCurrent(skipped: true)
-        waveOn = true
+        changeQueueSource(wave: true)
+        let generation = queueGeneration
         let novelty = self.novelty, offset = offsetMin
         Task {
             let picked = await Task.detached { () -> [TrackItem] in
                 let ids = (try? wave.next(count: 5, novelty: novelty, utcOffsetMin: offset)) ?? []
                 return (try? lib.tracksByIds(ids: ids)) ?? []
             }.value
+            guard generation == queueGeneration else { return }
             guard !picked.isEmpty else { waveOn = false; return }
             queue = picked.map { Item(track: $0, fromWave: true) }
             open(at: 0)
         }
+    }
+
+    func startRadio(from track: TrackItem) {
+        if current?.track.id == track.id, let index {
+            finishMix()
+            queue = Array(queue.prefix(index + 1))
+            planNext()
+        } else {
+            play([track])
+        }
+        changeQueueSource(radio: track.id)
+        refill(thenPlay: false)
     }
 
     func playNext(_ t: TrackItem) {
@@ -189,7 +213,7 @@ final class Playback: ObservableObject {
         logCurrent(skipped: user)
         if i + 1 < queue.count {
             open(at: i + 1)
-        } else if waveOn {
+        } else if continues {
             refill(thenPlay: true)
         } else {
             pause()
@@ -368,7 +392,7 @@ final class Playback: ObservableObject {
             attachNode(handle: h, format: f)
             resume()
             Haptics.tap()
-            if waveOn, queue.count - i <= 2 { refill(thenPlay: false) }
+            if continues, queue.count - i <= 2 { refill(thenPlay: false) }
             planNext()
         }
     }
@@ -384,17 +408,22 @@ final class Playback: ObservableObject {
 
     /// Adds the wave's next picks to the end of the queue.
     private func refill(thenPlay: Bool) {
-        guard !refilling, let wave = model?.wave, let lib = model?.library else { return }
+        guard !refilling, continues, let lib = model?.library else { return }
         refilling = true
         let novelty = self.novelty, offset = offsetMin
+        let generation = queueGeneration, seed = radioSeed, wave = model?.wave
+        let already = seed == nil ? [] : queue.map { $0.track.id }
         Task {
             let picked = await Task.detached { () -> [TrackItem] in
-                let ids = (try? wave.next(count: 5, novelty: novelty, utcOffsetMin: offset)) ?? []
+                if let seed { return (try? lib.radioTracks(seed: seed, already: already)) ?? [] }
+                let ids = (try? wave?.next(count: 5, novelty: novelty, utcOffsetMin: offset)) ?? []
                 return (try? lib.tracksByIds(ids: ids)) ?? []
             }.value
+            guard generation == queueGeneration else { return }
             refilling = false
+            if picked.isEmpty { radioSeed = nil }
             let start = queue.count
-            queue += picked.map { Item(track: $0, fromWave: true) }
+            queue += picked.map { Item(track: $0, fromWave: seed == nil) }
             if thenPlay, queue.count > start { open(at: start) } else if thenPlay { pause() } else { planNext() }
         }
     }
@@ -598,7 +627,7 @@ final class Playback: ObservableObject {
             self.liked = liked
             self.cover = art
             updateNowPlaying()
-            if waveOn, queue.count - i <= 2 { refill(thenPlay: false) }
+            if continues, queue.count - i <= 2 { refill(thenPlay: false) }
             try? await Task.sleep(for: .milliseconds(Int(max(mix.overlapMs, 50))))
             if Task.isCancelled { return }  // finishMix stopped the old deck already
             stop(outgoing)

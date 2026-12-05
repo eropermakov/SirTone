@@ -116,15 +116,16 @@ export function TrackList({
       submenu: toPlaylist.submenu([tr.id]),
     },
     {
+      id: "waveTrack",
+      label: t("trackMenu.waveTrack"),
+      icon: Radio,
+      onSelect: () => startBy("track", tr.id),
+    },
+    {
       id: "wave",
       label: t("trackMenu.wave"),
       icon: Radio,
       submenu: [
-        {
-          id: "waveTrack",
-          label: t("trackMenu.waveTrack"),
-          onSelect: () => startBy("track", tr.id),
-        },
         {
           id: "waveArtist",
           label: t("trackMenu.waveArtist"),

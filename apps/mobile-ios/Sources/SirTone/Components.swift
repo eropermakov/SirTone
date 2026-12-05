@@ -113,6 +113,9 @@ struct TrackRowView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
+            Button { playback.startRadio(from: track) } label: {
+                Label(L.t("menu.radio_track"), systemImage: "waveform")
+            }
             Button { playback.playNext(track) } label: {
                 Label(L.t("menu.play_next"), systemImage: "text.insert")
             }

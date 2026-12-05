@@ -72,6 +72,24 @@ fn page(c: Option<collection::Cursor>) -> Option<PageCursor> {
 
 #[uniffi::export]
 impl Library {
+    /// Local continuation for an explicit track seed, using the same scorer as Windows.
+    pub fn radio_tracks(&self, seed: i64, already: Vec<i64>) -> Result<Vec<TrackItem>, CoreError> {
+        use sirtone_library::continuation::{blocked, sim_tracks};
+        use sirtone_wave::similar::{SimConfig, Similar};
+
+        let config = SimConfig::builtin().map_err(|_| CoreError::Failed {
+            code: "wave.config".into(),
+        })?;
+        let (tracks, excluded) =
+            self.with(|c| Ok::<_, CoreError>((sim_tracks(c)?, blocked(c, None, i64::MAX)?)))?;
+        let ids = Similar::build(&tracks, config)
+            .radio(&[seed], &excluded, &already, 5)
+            .into_iter()
+            .map(|pick| pick.id)
+            .collect();
+        self.tracks_by_ids(ids)
+    }
+
     /// Albums by title, one page (`limit` ≤ 200).
     pub fn albums(&self, after: Option<PageCursor>, limit: u32) -> Result<AlbumsPage, CoreError> {
         let (rows, next) =

@@ -303,7 +303,12 @@
     "toArtist": "Go to artist",
     "remove": "Remove from library",
     "queuedNext": "Plays next: {title}",
-    "queued": "Added to queue: {title}"
+    "queued": "Added to queue: {title}",
+    "wave": "Start a stream…",
+    "waveTrack": "Start a stream from this track",
+    "waveArtist": "From this artist",
+    "waveAlbum": "From this album",
+    "waveFailed": "Could not start the stream"
   },
   "updates": {
     "auto": "Updates itself automatically",

@@ -194,6 +194,9 @@ struct NowPlayingView: View {
             // The track's menu in the player too (D-165).
             if let t = playback.current?.track {
                 Menu {
+                    Button { playback.startRadio(from: t) } label: {
+                        Label(L.t("menu.radio_track"), systemImage: "waveform")
+                    }
                     Button { app.askAdd([t.id]) } label: {
                         Label(L.t("menu.add_to_playlist"), systemImage: "text.badge.plus")
                     }
