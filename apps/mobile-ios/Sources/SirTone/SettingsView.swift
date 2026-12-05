@@ -39,11 +39,13 @@ struct SettingsView: View {
                     NavigationLink { ContextSettingsView(ctx: app.context) } label: {
                         Label(L.t("ctx.title"), systemImage: "location")
                     }
-                    NavigationLink { GarageView() } label: {
-                        Label(L.t("auto.garage.title"), systemImage: "car")
-                    }
-                    NavigationLink { AutoSettingsView() } label: {
-                        Label(L.t("auto.settings.title"), systemImage: "car.circle")
+                    if app.autoFeatures.availableForAcceptance {
+                        NavigationLink { GarageView() } label: {
+                            Label(L.t("auto.garage.title"), systemImage: "car")
+                        }
+                        NavigationLink { AutoSettingsView() } label: {
+                            Label(L.t("auto.settings.title"), systemImage: "car.circle")
+                        }
                     }
                 }
                 .listRowBackground(p.bgRaised)

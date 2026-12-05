@@ -16,16 +16,22 @@ enum AutoFeature: String, CaseIterable {
 @MainActor
 final class AutoFeatureFlags: ObservableObject {
     private let defaults: UserDefaults
+    let availableForAcceptance: Bool
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let bundle = Bundle.main
+        availableForAcceptance =
+            (bundle.object(forInfoDictionaryKey: "SirToneReleaseChannel") as? String) == "development"
+            && (bundle.object(forInfoDictionaryKey: "SirToneAutoAcceptance") as? Bool) == true
     }
 
     func enabled(_ feature: AutoFeature) -> Bool {
-        defaults.bool(forKey: feature.rawValue)
+        availableForAcceptance && defaults.bool(forKey: feature.rawValue)
     }
 
     func set(_ feature: AutoFeature, enabled: Bool) {
+        guard availableForAcceptance else { return }
         defaults.set(enabled, forKey: feature.rawValue)
         objectWillChange.send()
     }

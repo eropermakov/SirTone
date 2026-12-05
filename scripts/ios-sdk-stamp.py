@@ -13,6 +13,7 @@ so the phone's Settings show which build is installed. Build metadata is written
 app is built and before it is signed.
 """
 import json
+import os
 import plistlib
 import struct
 import sys
@@ -73,6 +74,9 @@ def main() -> None:
     if build_id:
         info["SirToneBuildID"] = build_id
     info["SirToneReleaseChannel"] = release_channel
+    info["SirToneAutoAcceptance"] = (
+        release_channel == "development" and os.environ.get("SIRTONE_IOS_AUTO_ACCEPTANCE") == "1"
+    )
     with info_path.open("wb") as f:
         plistlib.dump(info, f)
     print(
