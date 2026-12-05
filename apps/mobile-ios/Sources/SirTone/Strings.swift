@@ -33,6 +33,7 @@ enum L {
         "wave.start": "Слушать поток",
         "wave.playing": "Поток играет",
         "wave.paused": "Поток на паузе",
+        "wave.other_queue": "Играет другая очередь",
         "menu.radio_track": "Поток из этого трека",
         "import.share_file": "Отправьте аудиофайл из меню «Поделиться».",
         "wave.novelty": "Знакомое ↔ Неожиданное",

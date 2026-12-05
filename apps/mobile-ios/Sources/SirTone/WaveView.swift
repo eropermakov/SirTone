@@ -96,6 +96,11 @@ struct WaveView: View {
                 .accessibilityAddTraits(app.tuning.isEmpty ? [] : .isSelected)
             }
             .disabled(app.wave == nil)
+            if playback.playing && !currentIsWave {
+                Text(verbatim: L.t("wave.other_queue"))
+                    .font(.sirtone(Ty.caption, relativeTo: .caption))
+                    .foregroundStyle(p.onPrimary)
+            }
         }
         .padding(M.space6)
         .frame(maxWidth: .infinity, alignment: .leading)
