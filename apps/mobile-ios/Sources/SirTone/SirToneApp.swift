@@ -21,7 +21,7 @@ struct SirToneApp: App {
             RootView()
                 .environmentObject(app)
                 .environmentObject(app.playback)
-                .onOpenURL { url in app.pendingImport.append(url) }
+                .onOpenURL { url in app.receiveSharedFile(url) }
                 .task { await Diagnostics.shared.start() }
             #else
             Text(verbatim: "core not linked").padding()
@@ -55,7 +55,7 @@ struct RootView: View {
             OnboardingView().environment(\.palette, p)
         }
         .qualityDialog(isPresented: Binding(
-            get: { !app.pendingImport.isEmpty },
+            get: { onboarded && !expanded && app.library != nil && !app.importing && !app.pendingImport.isEmpty },
             set: { if !$0 { app.pendingImport = [] } }
         )) { q in
             let urls = app.pendingImport

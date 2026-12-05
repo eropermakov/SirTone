@@ -180,6 +180,14 @@ final class AppModel: ObservableObject {
 
     // MARK: Import (S09)
 
+    func receiveSharedFile(_ url: URL) {
+        guard url.isFileURL, !url.hasDirectoryPath else {
+            playback.notice = L.t("import.share_file")
+            return
+        }
+        if !pendingImport.contains(url) { pendingImport.append(url) }
+    }
+
     /// Files or folders from the system picker or «Поделиться» (security-scoped URLs).
     func importURLs(_ urls: [URL], quality: String? = nil) {
         guard let lib = library, !urls.isEmpty else { return }
