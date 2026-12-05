@@ -65,6 +65,7 @@ final class Playback: ObservableObject {
     private var failures = 0
     private weak var model: AppModel?
     private var refilling = false
+    private var advanceAfterRefill: Item.ID?
     private var queueGeneration = UUID()
     private var radioSeed: Int64?
     private var continues: Bool { waveOn || radioSeed != nil }
@@ -72,6 +73,7 @@ final class Playback: ObservableObject {
     private func changeQueueSource(radio: Int64? = nil, wave: Bool = false) {
         queueGeneration = UUID()
         refilling = false
+        advanceAfterRefill = nil
         radioSeed = radio
         waveOn = wave
     }
@@ -204,6 +206,7 @@ final class Playback: ObservableObject {
     func pauseForAutoSafety() { pauseForSystem() }
 
     private func pauseCore() {
+        advanceAfterRefill = nil
         finishMix()
         core.pause()
         playing = false
@@ -411,7 +414,9 @@ final class Playback: ObservableObject {
 
     /// Adds the wave's next picks to the end of the queue.
     private func refill(thenPlay: Bool) {
-        guard !refilling, continues, let lib = model?.library else { return }
+        guard continues, let lib = model?.library else { return }
+        if thenPlay { advanceAfterRefill = current?.id }
+        guard !refilling else { return }
         refilling = true
         let novelty = self.novelty, offset = offsetMin
         let generation = queueGeneration, seed = radioSeed, wave = model?.wave
@@ -424,10 +429,17 @@ final class Playback: ObservableObject {
             }.value
             guard generation == queueGeneration else { return }
             refilling = false
+            let advance = advanceAfterRefill != nil && advanceAfterRefill == current?.id
+            advanceAfterRefill = nil
             if picked.isEmpty { radioSeed = nil }
-            let start = queue.count
             queue += picked.map { Item(track: $0, fromWave: seed == nil) }
-            if thenPlay, queue.count > start { open(at: start) } else if thenPlay { pause() } else { planNext() }
+            if advance, let index, index + 1 < queue.count {
+                open(at: index + 1)
+            } else if advance {
+                pause()
+            } else {
+                planNext()
+            }
         }
     }
 
