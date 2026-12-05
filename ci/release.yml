@@ -22,6 +22,17 @@ on:
         description: "Release notes file, e.g. docs/release-notes/proto-34.md"
         required: true
         type: string
+      channel:
+        description: "Channel embedded in the installer"
+        type: choice
+        default: beta
+        options:
+          - beta
+          - stable
+      publish:
+        description: "Publish the release and update its channel after approval"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -38,6 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: ${{ inputs.publish }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -55,6 +67,7 @@ jobs:
       - name: Quality gates
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           node scripts/tokens.mjs --check-gen
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
@@ -66,15 +79,28 @@ jobs:
           pnpm typecheck
           pnpm test
           pnpm --dir apps/desktop e2e
-      - name: Release
+      - name: Build or publish
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ inputs.publish && github.token || '' }}
           # Inputs go through the environment, never into the script text.
           PROTO: ${{ inputs.proto }}
           NOTES: ${{ inputs.notes }}
+          RELEASE_CHANNEL: ${{ inputs.channel }}
+          PUBLISH_RELEASE: ${{ inputs.publish }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          ./scripts/release.ps1 -Proto ([int]$env:PROTO) -Notes $env:NOTES -Ci
+          $publish = $env:PUBLISH_RELEASE -eq 'true'
+          if ($publish) {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          }
+          ./scripts/release.ps1 -Proto ([int]$env:PROTO) -Notes $env:NOTES -Channel $env:RELEASE_CHANNEL -Ci -BuildOnly:(-not $publish)
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.publish }}
+        with:
+          name: sirtone-windows-${{ inputs.channel }}-${{ github.sha }}
+          path: |
+            target/release/bundle/nsis/*_x64-setup.exe
+            target/release/bundle/nsis/*_x64-setup.exe.sig
+          if-no-files-found: error
