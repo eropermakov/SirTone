@@ -1236,6 +1236,27 @@ test("«Все треки»: the sidebar opens every track; sort and play the so
   await expect
     .poll(async () => (await calls(page, "play_tracks")).at(-1)?.args)
     .toEqual({ ids: [2, 1, 3], start: 0, context: "collection", playlist: null });
+
+  await list.getByRole("button", { name: /Берег/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Поток из этого трека", exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, "wave_by")).at(-1)?.args)
+    .toEqual({ kind: "track", id: 1 });
+
+  await emit(page, "playback-snapshot", {
+    state: "playing",
+    trackId: 2,
+    title: "Вьюга",
+    positionMs: 62000,
+    durationMs: 200000,
+    volume: 0.5,
+  });
+  await page.getByRole("button", { name: "Мой поток", exact: true }).first().click();
+  await page.locator("main").getByRole("button", { name: "Ещё", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Поток из этого трека", exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, "wave_by")).at(-1)?.args)
+    .toEqual({ kind: "track", id: 2 });
 });
 
 test("«Телефоны»: phones the hub sees, trust hint, «Что установить?» (stage 8, FR-HUB-001)", async ({
