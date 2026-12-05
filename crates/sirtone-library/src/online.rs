@@ -117,20 +117,21 @@ pub fn albums_for_web_cover(
     Ok(rows)
 }
 
-/// Artists with playable tracks but no album cover and no photo yet: id, name (D-173).
+/// Artists with playable tracks and no cached photo, ordered by id (D-189).
 pub fn artists_for_photo(
     conn: &Connection,
+    after: i64,
     limit: u32,
 ) -> Result<Vec<(i64, String)>, LibraryError> {
     let mut st = conn.prepare_cached(
         "SELECT a.id, a.name FROM artist a
-         WHERE a.merged_into IS NULL AND a.photo_cover_id IS NULL
+         WHERE a.id > ?1 AND a.merged_into IS NULL AND a.photo_cover_id IS NULL
            AND EXISTS (SELECT 1 FROM track_artist ta JOIN track t ON t.id = ta.track_id
                        WHERE ta.artist_id = a.id AND t.state = 'ok')
-         ORDER BY a.id LIMIT ?1",
+         ORDER BY a.id LIMIT ?2",
     )?;
     let rows = st
-        .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map(params![after, limit], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     Ok(rows)
 }
@@ -222,7 +223,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            artists_for_photo(&c, 10).unwrap(),
+            artists_for_photo(&c, 0, 10).unwrap(),
             vec![(artist, "Кино".to_string())]
         );
         let w = tracks_for_web_cover(&c, 10).unwrap();
@@ -237,7 +238,7 @@ mod tests {
         )
         .unwrap();
         crate::covers::link_artist(&c, artist, 1).unwrap();
-        assert!(artists_for_photo(&c, 10).unwrap().is_empty());
+        assert!(artists_for_photo(&c, 0, 10).unwrap().is_empty());
         assert_eq!(crate::covers::artist_photo(&c, artist).unwrap(), Some(1));
         let covers = crate::collection::artist_covers(&c, &[artist]).unwrap();
         assert_eq!(
@@ -261,6 +262,25 @@ mod tests {
             })
             .unwrap();
         assert_eq!(kept, 1);
+    }
+
+    #[test]
+    fn artist_photo_scan_can_pass_a_page_of_unmatched_artists() {
+        let mut c = open_in_memory().unwrap();
+        let track = track(&mut c, 1, Identity::Inferred, 200_000);
+        let later = artist_get_or_create(&mut c, "Пикник").unwrap();
+        c.execute(
+            "INSERT INTO track_artist(track_id, artist_id, role, position) VALUES (?1, ?2, 'featured', 1)",
+            params![track, later],
+        )
+        .unwrap();
+        let first = artists_for_photo(&c, 0, 1).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_ne!(first[0].0, later);
+        assert_eq!(
+            artists_for_photo(&c, first[0].0, 1).unwrap(),
+            [(later, "Пикник".into())]
+        );
     }
 
     #[test]

@@ -1462,9 +1462,7 @@ pub fn collection_artists(
     after: Option<PageCursor>,
     limit: u32,
 ) -> Result<ArtistPage, AppError> {
-    if after.is_none() {
-        crate::covers_online::kick(&app);
-    }
+    crate::covers_online::kick(&app);
     let cur = after.map(|c| Cursor {
         key: c.key,
         id: i64::from(c.id),

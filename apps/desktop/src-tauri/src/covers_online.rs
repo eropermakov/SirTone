@@ -235,24 +235,39 @@ fn fetch(
     }
 }
 
-/// Artists without an album cover: Deezer photo (D-173).
+/// Deezer photos for artists with playable tracks (D-189).
 fn run_artists(app: &AppHandle, me: &CoversOnline) -> usize {
     let lib = app.state::<Library>();
     let Some(root) = lib.root() else {
         return 0;
     };
-    let Ok(artists) = lib.with_read(|c| sirtone_library::online::artists_for_photo(c, RUN)) else {
-        return 0;
-    };
+    let mut artists = Vec::new();
+    let mut after = 0;
+    while artists.len() < RUN as usize {
+        let Ok(page) = lib.with_read(|c| sirtone_library::online::artists_for_photo(c, after, RUN))
+        else {
+            return 0;
+        };
+        let Some((last, _)) = page.last() else { break };
+        after = *last;
+        let Ok(asked) = me.asked_artists.lock() else {
+            return 0;
+        };
+        let remaining = RUN as usize - artists.len();
+        artists.extend(
+            page.into_iter()
+                .filter(|(id, name)| !name.trim().is_empty() && !asked.contains(id))
+                .take(remaining),
+        );
+    }
     let net = &app.state::<NetState>().0;
     let mut got = 0;
     for (id, name) in artists {
-        if name.trim().is_empty()
-            || !me
-                .asked_artists
-                .lock()
-                .map(|mut a| a.insert(id))
-                .unwrap_or(false)
+        if !me
+            .asked_artists
+            .lock()
+            .map(|mut a| a.insert(id))
+            .unwrap_or(false)
         {
             continue;
         }
