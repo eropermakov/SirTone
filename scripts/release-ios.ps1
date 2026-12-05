@@ -14,17 +14,21 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'release-version.ps1')
 . (Join-Path $PSScriptRoot 'dev-env.ps1')
 function Must($what) { if ($LASTEXITCODE -ne 0) { throw "FAILED: $what (exit $LASTEXITCODE)" } }
 
 $version = (Get-Content (Join-Path $root 'apps\desktop\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if ($PhoneVersion) { $version = $PhoneVersion }
+[void](ConvertTo-SirToneReleaseVersion $version)
+$channelEndpoint = "https://github.com/$Repo/releases/download/update-channel/ios-latest.json"
+Assert-SirToneChannelAdvances $version $channelEndpoint
 $tag = "mobile-v$version"
 $name = "sirtone-ios-$version-unsigned.ipa"
 if (git -C $root status --porcelain) { throw 'working tree is not clean' }
 $head = (git -C $root rev-parse HEAD).Trim()
 $buildId = "$version-beta-$($head.Substring(0, 12))"
-git -C $root fetch -q origin
+git -C $root fetch -q origin; Must 'git fetch'
 $branch = (git -C $root rev-parse --abbrev-ref HEAD).Trim()
 if ((git -C $root rev-parse "origin/$branch").Trim() -ne $head) { throw 'HEAD is not pushed' }
 if (-not (Test-Path $KeyPath)) { throw "signing key not found: $KeyPath" }
@@ -46,12 +50,15 @@ if (-not (Test-Path $ipa)) { throw "missing artifact: $ipa" }
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $KeyPath -Raw).Trim()
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
 Push-Location (Join-Path $root 'apps\desktop')
-try { pnpm tauri signer sign $ipa --app-version $version; Must 'tauri signer sign' } finally { Pop-Location }
-Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+try { pnpm tauri signer sign $ipa --app-version $version; Must 'tauri signer sign' } finally {
+    Pop-Location
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+}
 $sig = "$ipa.sig"
 $sha = (Get-FileHash $ipa -Algorithm SHA256).Hash.ToLower()
 
 # 3. The prerelease, then the channel's pointer to it.
+Assert-SirToneChannelAdvances $version $channelEndpoint
 git -C $root tag $tag $head; Must 'git tag'
 git -C $root push -q origin $tag; Must 'git push tag'
 gh release create $tag $ipa $sig --repo $Repo --prerelease --title "Сиртон для iPhone $version" --notes "Неподписанное приложение для установки из ПК-Сиртона (раздел «Телефоны»). SHA-256: $sha" --verify-tag

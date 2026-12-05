@@ -25,12 +25,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'release-version.ps1')
 if (-not $Ci) { . (Join-Path $PSScriptRoot 'dev-env.ps1') }
 
 function Must($what) { if ($LASTEXITCODE -ne 0) { throw "FAILED: $what (exit $LASTEXITCODE)" } }
 
 $conf = Get-Content (Join-Path $root 'apps\desktop\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $version = $conf.version
+[void](ConvertTo-SirToneReleaseVersion $version)
 $tag = "v$version-proto.$Proto"
 Write-Host "release $tag"
 $channelAsset = if ($Channel -eq 'stable') { 'update-channel' } else { 'update-channel-beta' }
@@ -39,7 +41,10 @@ $channelEndpoint = "https://github.com/$Repo/releases/download/$channelAsset/$ma
 
 if (git -C $root status --porcelain) { throw 'working tree is not clean' }
 $head = (git -C $root rev-parse HEAD).Trim()
-if (-not $BuildOnly) { git -C $root fetch -q origin; Must 'git fetch' }
+if (-not $BuildOnly) {
+    Assert-SirToneChannelAdvances $version $channelEndpoint
+    git -C $root fetch -q origin; Must 'git fetch'
+}
 if (-not $Ci -and -not $BuildOnly) {
     $branch = (git -C $root rev-parse --abbrev-ref HEAD).Trim()
     if ($branch -eq 'HEAD') { throw 'local release must start from a branch' }
@@ -113,6 +118,7 @@ $portable = Join-Path $portableOut "SirTone-$version-portable.zip"
 if (-not (Test-Path $portable)) { throw "missing artifact: $portable" }
 
 # 2. The prerelease with the installer and its signature.
+Assert-SirToneChannelAdvances $version $channelEndpoint
 $notesText = (Get-Content $Notes -Raw -Encoding UTF8).TrimEnd() + "`n`nSHA-256: $sha`n"
 $notesFile = Join-Path $env:TEMP "sirtone-notes-$tag.md"
 [IO.File]::WriteAllText($notesFile, $notesText, [Text.UTF8Encoding]::new($false))
