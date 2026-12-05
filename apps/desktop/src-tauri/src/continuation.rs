@@ -417,9 +417,10 @@ pub enum WaveBy {
     Album,
 }
 
-/// «Волна по треку / исполнителю / альбому» from the context menus (T5.7, FR-WAVE-004; `01b`
-/// F-14 — Roon Radio, Spotify song/artist radio): the track (or the album's first, the artist's
-/// first) plays, then the closest tracks of the library follow and keep following — no stop.
+/// «Поток из этого трека» (and by artist/album) from the context menus (T5.7, FR-WAVE-004;
+/// `01b` F-14 — Roon Radio, Spotify song/artist radio). The seed (or the album's first, the
+/// artist's first) is followed by the closest local tracks and the stream keeps going. When the
+/// seed is already playing, it deliberately stays on its current decoder position.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn wave_by(app: AppHandle, kind: WaveBy, id: u32) -> Result<(), AppError> {
@@ -443,8 +444,15 @@ pub fn wave_by(app: AppHandle, kind: WaveBy, id: u32) -> Result<(), AppError> {
     let Some(first) = seeds.first().and_then(|&f| u32::try_from(f).ok()) else {
         return Err(AppError::new(ErrorCode::InvalidArgument).with_details("empty"));
     };
-    let items = items_with_source(&lib, &[first], PlaySource::Hybrid)?;
-    app.state::<Playback>().play_queue(items, 0);
+    let playback = app.state::<Playback>();
+    if playback.current_track_id() == Some(first) {
+        // Replacing the current queue would load the file again and reset playback to zero.
+        // Keep the item under the playhead and let the radio worker replace only what follows.
+        playback.drop_upcoming(|_| true);
+    } else {
+        let items = items_with_source(&lib, &[first], PlaySource::Hybrid)?;
+        playback.play_queue(items, 0);
+    }
     let cont = app.state::<Continuation>();
     cont.start(&app, Origin::Radio, seeds);
     cont.request_more(&app);
