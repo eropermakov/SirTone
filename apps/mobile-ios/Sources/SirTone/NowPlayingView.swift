@@ -14,6 +14,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubbing: Double?
+    @State private var isScrubbing = false
     @State private var showQueue = false
     @State private var why: WhyList?
     @State private var showViz = false
@@ -38,7 +39,9 @@ struct NowPlayingView: View {
                 .background { background }
         }
         .foregroundStyle(Color.white)
-        .gesture(DragGesture().onEnded { g in if g.translation.height > 120 { dismiss() } })
+        // The dismiss drag must observe, rather than replace, Slider's own pan gesture. A
+        // regular parent gesture made the first drag on the timeline get consumed here.
+        .simultaneousGesture(DragGesture().onEnded { g in if g.translation.height > 120 { dismiss() } })
         .fullScreenCover(isPresented: $showViz) { VizView() }
         .manageHost(active: !showViz)
         .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
@@ -157,6 +160,12 @@ struct NowPlayingView: View {
         .shadow(color: .black.opacity(0.24), radius: 16, y: 4)
         .scaleEffect(playback.playing || reduceMotion || app.musicOnly ? 1 : 0.9)
         .animation(reduceMotion || app.musicOnly ? nil : .easeOut(duration: 0.25), value: playback.playing)
+        // Navigation is deliberately limited to the artwork, so it cannot collide with the
+        // timeline, transport controls, menu, or the vertical dismiss gesture.
+        .gesture(DragGesture(minimumDistance: 30).onEnded { gesture in
+            guard abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
+            if gesture.translation.width < 0 { playback.next() } else { playback.previous() }
+        })
         .accessibilityHidden(true)
     }
 
@@ -202,12 +211,25 @@ struct NowPlayingView: View {
         let total = max(Double(playback.durationMs), 1)
         let now = scrubbing ?? Double(playback.positionMs)
         return VStack(spacing: M.space1) {
-            Slider(value: Binding(get: { now }, set: { scrubbing = $0 }), in: 0...total) { editing in
-                if !editing, let v = scrubbing {
-                    playback.seek(to: UInt64(v))
-                    scrubbing = nil
+            Slider(
+                value: Binding(
+                    get: { scrubbing ?? Double(playback.positionMs) },
+                    set: { scrubbing = $0 }
+                ),
+                in: 0...total,
+                onEditingChanged: { editing in
+                    if editing {
+                        // Freeze the shown value before the player timer emits another tick.
+                        isScrubbing = true
+                        scrubbing = Double(playback.positionMs)
+                    } else if isScrubbing, let value = scrubbing {
+                        // UIKit sends one editing-end per drag; do one seek only at release.
+                        isScrubbing = false
+                        playback.seek(to: UInt64(value))
+                        scrubbing = nil
+                    }
                 }
-            }
+            )
             .tint(p.accent.text)
             HStack {
                 Text(verbatim: Clock.text(UInt64(now)))
