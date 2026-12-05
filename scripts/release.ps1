@@ -2,8 +2,9 @@
 # the update channel's latest.json -> a copy of the installer on the owner's desktop.
 # Installed copies check their own channel after 30 seconds, then every 30 minutes.
 #
-# Usage (clean tree, HEAD pushed, version already bumped in Cargo.toml/tauri.conf.json/package.json):
+# Usage (clean tree, HEAD pushed for publication, version bumped in Cargo.toml/tauri.conf.json/package.json):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 -Proto 14 -Notes notes.md
+# Add -BuildOnly to build and sign locally without pushing, tagging or touching update channels.
 #
 # The signing key lives outside the repository: D:\SirVault\SirTone-secrets\sirtone-updater.key
 # (minisign, no password). Lose it and installed copies stop accepting updates — keep a copy (OWN-04).
@@ -15,6 +16,7 @@ param(
     # GitHub Actions (.github/workflows/release.yml): the key comes from the secret
     # TAURI_SIGNING_PRIVATE_KEY, no local toolchain setup, no desktop copy.
     [switch]$Ci,
+    [switch]$BuildOnly,
     # Code signing (T6.7, OWN-05): the thumbprint of a code-signing certificate in the Windows
     # store (CurrentUser\My). Empty — unsigned, as before (SmartScreen may warn).
     [string]$CertThumbprint = '',
@@ -37,8 +39,8 @@ $channelEndpoint = "https://github.com/$Repo/releases/download/$channelAsset/$ma
 
 if (git -C $root status --porcelain) { throw 'working tree is not clean' }
 $head = (git -C $root rev-parse HEAD).Trim()
-git -C $root fetch -q origin
-if (-not $Ci) {
+if (-not $BuildOnly) { git -C $root fetch -q origin; Must 'git fetch' }
+if (-not $Ci -and -not $BuildOnly) {
     $branch = (git -C $root rev-parse --abbrev-ref HEAD).Trim()
     if ($branch -eq 'HEAD') { throw 'local release must start from a branch' }
     if ((git -C $root rev-parse "origin/$branch").Trim() -ne $head) { throw 'HEAD is not pushed' }
@@ -77,9 +79,9 @@ try { pnpm tauri build @buildArgs; Must 'tauri build' } finally {
     Pop-Location
     if ($null -eq $previousRustMinStack) { Remove-Item Env:RUST_MIN_STACK -ErrorAction SilentlyContinue }
     else { $env:RUST_MIN_STACK = $previousRustMinStack }
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:SIRTONE_RELEASE_CHANNEL, Env:SIRTONE_BUILD_COMMIT -ErrorAction SilentlyContinue
 }
-Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
-Remove-Item Env:SIRTONE_RELEASE_CHANNEL, Env:SIRTONE_BUILD_COMMIT -ErrorAction SilentlyContinue
 
 # A public installer must not embed browser source maps: they expose TS/React sources and make
 # the artifact materially larger. `vite.config.ts` disables them; keep this release-time guard
@@ -95,6 +97,14 @@ $exe = Join-Path $bundle "SirTone_${version}_x64-setup.exe"
 $sig = "$exe.sig"
 foreach ($f in @($exe, $sig)) { if (-not (Test-Path $f)) { throw "missing artifact: $f" } }
 $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+
+if ($BuildOnly) {
+    Write-Host "prepared $Channel candidate $version ($head)"
+    Write-Host "installer: $exe"
+    Write-Host "updater signature: $sig"
+    Write-Host "sha256: $sha"
+    return
+}
 
 # 1b. The portable zip (T6.4, D-115) from the same build.
 $portableOut = Join-Path $root 'target\portable'
