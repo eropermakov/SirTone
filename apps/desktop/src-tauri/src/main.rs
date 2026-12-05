@@ -75,8 +75,10 @@ fn main() {
     if !isolated {
         portable::prepare();
     }
-    let data_dir = diagnostics::data_dir();
-    if isolated {
+    let spaces = spaces::Spaces::open(isolated);
+    let data_dir = spaces.active_data_dir();
+    diagnostics::set_data_dir(data_dir.clone());
+    if isolated || spaces.is_named() {
         // SAFETY: first statement of `main`, before any other thread exists.
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir.join("webview")) };
     }
@@ -152,7 +154,7 @@ fn main() {
         .manage(tray::TrayMenu::default())
         .manage(settings)
         .manage(diagnostic_session)
-        .manage(spaces::Spaces::open())
+        .manage(spaces)
         .invoke_handler(specta.invoke_handler())
         // Native file drop (D-07): paths stay in Rust and go to the library import (FR-IMP-001).
         .on_window_event(|window, event| {

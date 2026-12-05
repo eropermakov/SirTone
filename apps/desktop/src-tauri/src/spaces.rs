@@ -35,6 +35,12 @@ struct SavedSpace {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Registry {
     spaces: Vec<SavedSpace>,
+    #[serde(default = "default_id")]
+    active_id: String,
+}
+
+fn default_id() -> String {
+    DEFAULT_ID.to_owned()
 }
 
 pub struct Spaces {
@@ -44,10 +50,13 @@ pub struct Spaces {
 }
 
 impl Spaces {
-    pub fn open() -> Arc<Self> {
-        let root = base_data_dir();
-        let active = std::env::var("SIRTONE_SPACE_ID").ok();
-        Self::open_at(root, active.as_deref())
+    pub fn open(isolated: bool) -> Arc<Self> {
+        let root = if isolated {
+            crate::diagnostics::data_dir()
+        } else {
+            base_data_dir()
+        };
+        Self::open_at(root, None)
     }
 
     fn open_at(root: PathBuf, requested_active: Option<&str>) -> Arc<Self> {
@@ -59,6 +68,7 @@ impl Spaces {
             });
         }
         let active = requested_active
+            .or(Some(registry.active_id.as_str()))
             .filter(|id| registry.spaces.iter().any(|space| space.id == *id))
             .map(str::to_owned)
             .unwrap_or_else(|| DEFAULT_ID.to_owned());
@@ -69,6 +79,14 @@ impl Spaces {
         });
         let _ = result.save();
         result
+    }
+
+    pub fn active_data_dir(&self) -> PathBuf {
+        space_dir(&self.root, &self.active).unwrap_or_else(|| self.root.clone())
+    }
+
+    pub fn is_named(&self) -> bool {
+        self.active != DEFAULT_ID
     }
 
     fn path(&self) -> PathBuf {
@@ -166,18 +184,11 @@ impl Spaces {
         if id == self.active {
             return Ok(());
         }
-        // SAFETY: this only changes the current process environment immediately before Tauri
-        // creates its replacement process.  No worker reads these values after startup.
-        unsafe {
-            if id == DEFAULT_ID {
-                std::env::remove_var("SIRTONE_DATA_DIR");
-                std::env::remove_var("SIRTONE_SPACE_ID");
-            } else {
-                let dir = space_dir(&self.root, id).ok_or_else(not_found)?;
-                std::env::set_var("SIRTONE_DATA_DIR", dir);
-                std::env::set_var("SIRTONE_SPACE_ID", id);
-            }
+        {
+            let mut registry = self.registry.lock().unwrap_or_else(|p| p.into_inner());
+            registry.active_id = id.to_owned();
         }
+        self.save().map_err(io_error)?;
         app.restart()
     }
 }
@@ -194,7 +205,10 @@ fn load(path: &Path) -> Registry {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Registry { spaces: vec![] })
+        .unwrap_or(Registry {
+            spaces: vec![],
+            active_id: default_id(),
+        })
 }
 
 fn base_data_dir() -> PathBuf {
@@ -273,6 +287,21 @@ mod tests {
     fn only_uuid_ids_can_address_a_space_directory() {
         assert!(space_dir(Path::new("C:/x"), "..\\outside").is_none());
         assert!(space_dir(Path::new("C:/x"), &uuid::Uuid::now_v7().to_string()).is_some());
+    }
+
+    #[test]
+    fn saved_space_selects_its_data_on_fresh_launch() {
+        let root = std::env::temp_dir().join(format!("sirtone-spaces-{}", uuid::Uuid::now_v7()));
+        let spaces = Spaces::open_at(root.clone(), None);
+        let created = spaces.create("Для гостя".into()).unwrap();
+        spaces.registry.lock().unwrap().active_id = created.id.clone();
+        spaces.save().unwrap();
+
+        let reopened = Spaces::open_at(root.clone(), None);
+        assert_eq!(
+            reopened.active_data_dir(),
+            root.join("spaces").join(created.id)
+        );
     }
 
     #[test]

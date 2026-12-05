@@ -750,7 +750,16 @@ fn unix_ms() -> u128 {
 ///
 /// `SIRTONE_DATA_DIR` overrides it: tests against the real app run on their own settings, logs and
 /// library database and never touch the owner's (stage-1 plan).
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_data_dir(path: PathBuf) {
+    let _ = DATA_DIR.set(path);
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = DATA_DIR.get() {
+        return dir.clone();
+    }
     if let Some(dir) = std::env::var_os("SIRTONE_DATA_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
