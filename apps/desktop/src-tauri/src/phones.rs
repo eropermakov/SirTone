@@ -363,10 +363,18 @@ pub struct PhoneAccount {
     pub package: bool,
 }
 
-fn dev_package() -> Option<PathBuf> {
-    std::env::var_os(PACKAGE_ENV)
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
+fn dev_package(path: Option<PathBuf>) -> Result<Option<PathBuf>, AppError> {
+    let Some(path) = path else { return Ok(None) };
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default();
+    if (extension.eq_ignore_ascii_case("ipa") && path.is_file())
+        || (extension.eq_ignore_ascii_case("app") && path.is_dir())
+    {
+        return Ok(Some(path));
+    }
+    Err(AppError::new(ErrorCode::PhonePackageMissing))
 }
 
 #[tauri::command(async)]
@@ -381,7 +389,11 @@ pub fn phone_account(app: AppHandle, hub: State<'_, PhoneHub>, udid: String) -> 
         installed_at_ms: r.as_ref().and_then(|r| r.installed_at_ms).map(|t| t as f64),
         works_until_ms: r.and_then(|r| r.works_until()).map(|t| t as f64),
         // Downloaded on install (D-154): reachable unless the PC is offline.
-        package: dev_package().is_some() || !crate::net::offline(&app),
+        package: match dev_package(std::env::var_os(PACKAGE_ENV).map(PathBuf::from)) {
+            Ok(Some(_)) => true,
+            Ok(None) => !crate::net::offline(&app),
+            Err(_) => false,
+        },
     }
 }
 
@@ -482,7 +494,7 @@ pub struct InstallProgress {
 /// The app to install: a local development package, else the update channel's (D-154).
 async fn ios_package(app: &AppHandle) -> Result<PathBuf, AppError> {
     use tauri::Manager as _;
-    if let Some(p) = dev_package() {
+    if let Some(p) = dev_package(std::env::var_os(PACKAGE_ENV).map(PathBuf::from))? {
         return Ok(p);
     }
     let internal = || AppError::new(ErrorCode::Internal);

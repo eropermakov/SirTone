@@ -480,7 +480,7 @@
       "AppleSignedOut": "",
       "RemoteError": "",
       "PhoneInstall": "",
-      "PhonePackageMissing": "",
+      "PhonePackageMissing": "The SirTone installation package for iPhone is unavailable.",
       "PhoneTransfer": "",
       "PhoneNoSpace": "",
       "PhoneLocked": "",
