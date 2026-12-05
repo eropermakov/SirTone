@@ -10,17 +10,30 @@ param(
     [string]$Repo = 'eropermakov/SirTone',
     # The phone app's own number (not -Version: PowerShell names ignore case, $version is taken) when only it is republished (e.g. 0.2.1 beside PC 0.2.0);
     # empty - the PC's version from tauri.conf.json.
-    [string]$PhoneVersion = ''
+    [string]$PhoneVersion = '',
+    [string]$CandidateIpa = '',
+    [string]$CandidateSha256 = '',
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'release-version.ps1')
+. (Join-Path $PSScriptRoot 'release-ios-candidate.ps1')
 . (Join-Path $PSScriptRoot 'dev-env.ps1')
 function Must($what) { if ($LASTEXITCODE -ne 0) { throw "FAILED: $what (exit $LASTEXITCODE)" } }
 
 $version = (Get-Content (Join-Path $root 'apps\desktop\src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 if ($PhoneVersion) { $version = $PhoneVersion }
 [void](ConvertTo-SirToneReleaseVersion $version)
+if ($CandidateIpa) {
+    $candidate = Get-SirToneIosCandidate $CandidateIpa $CandidateSha256 $version $root
+    if ($ValidateOnly) {
+        Write-Host "Verified $($candidate.BuildId) at $($candidate.Revision)"
+        return
+    }
+} elseif ($ValidateOnly -or $CandidateSha256) {
+    throw 'Supply -CandidateIpa and -CandidateSha256.'
+}
 $channelEndpoint = "https://github.com/$Repo/releases/download/update-channel/ios-latest.json"
 Assert-SirToneChannelAdvances $version $channelEndpoint
 $tag = "mobile-v$version"
@@ -33,17 +46,29 @@ $branch = (git -C $root rev-parse --abbrev-ref HEAD).Trim()
 if ((git -C $root rev-parse "origin/$branch").Trim() -ne $head) { throw 'HEAD is not pushed' }
 if (-not (Test-Path $KeyPath)) { throw "signing key not found: $KeyPath" }
 
-# 1. The app: the visualiser page on Windows, the core and the SwiftUI app in WSL.
-pnpm --dir (Join-Path $root 'apps\desktop') build:mobile-viz; Must 'build:mobile-viz'
-$wslRepo = '/mnt/' + $root.Substring(0, 1).ToLower() + ($root.Substring(2) -replace '\\', '/')
-$outDir = Join-Path $root 'target\ios'
+# 1. Copy the accepted bytes to a canonical asset name or build a new package.
+$outDir = if ($candidate) {
+    Join-Path $root ("target\ios-candidate-" + [guid]::NewGuid().ToString('N'))
+} else {
+    Join-Path $root 'target\ios'
+}
 New-Item -ItemType Directory -Force $outDir | Out-Null
 $ipa = Join-Path $outDir $name
-$wslIpa = "$wslRepo/target/ios/$name"
-foreach ($step in 'core', 'app') {
-    wsl -d Ubuntu-24.04 -- bash -lc "SIRTONE_IOS_VERSION=$version SIRTONE_IOS_RELEASE_CHANNEL=beta SIRTONE_IOS_BUILD_ID=$buildId bash $wslRepo/scripts/wsl-ios.sh $step"; Must "wsl-ios $step"
+if ($candidate) {
+    Copy-Item -LiteralPath $candidate.Path -Destination $ipa
+    if ((Get-FileHash -LiteralPath $ipa -Algorithm SHA256).Hash -ine $CandidateSha256) {
+        throw 'Copied package differs from the accepted IPA.'
+    }
+    $head = $candidate.Revision
+} else {
+    pnpm --dir (Join-Path $root 'apps\desktop') build:mobile-viz; Must 'build:mobile-viz'
+    $wslRepo = '/mnt/' + $root.Substring(0, 1).ToLower() + ($root.Substring(2) -replace '\\', '/')
+    $wslIpa = "$wslRepo/target/ios/$name"
+    foreach ($step in 'core', 'app') {
+        wsl -d Ubuntu-24.04 -- bash -lc "SIRTONE_IOS_VERSION=$version SIRTONE_IOS_RELEASE_CHANNEL=beta SIRTONE_IOS_BUILD_ID=$buildId bash $wslRepo/scripts/wsl-ios.sh $step"; Must "wsl-ios $step"
+    }
+    wsl -d Ubuntu-24.04 -- bash -lc "SIRTONE_IOS_IPA=$wslIpa bash $wslRepo/scripts/wsl-ios.sh ipa"; Must 'wsl-ios ipa'
 }
-wsl -d Ubuntu-24.04 -- bash -lc "SIRTONE_IOS_IPA=$wslIpa bash $wslRepo/scripts/wsl-ios.sh ipa"; Must 'wsl-ios ipa'
 if (-not (Test-Path $ipa)) { throw "missing artifact: $ipa" }
 
 # 2. The channel's signature (the key of the PC updates).
