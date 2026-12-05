@@ -103,7 +103,7 @@ export function SpaceMenu({ collapsed }: { collapsed: boolean }) {
                 onClick={() => void selectSpace(space.id)}
                 disabled={space.active}
                 className={cn(
-                  "t-body min-w-0 flex-1 truncate text-left",
+                  "t-body micro-press min-w-0 flex-1 truncate text-left",
                   space.active ? "text-text-primary" : "text-text-secondary",
                 )}
               >

@@ -567,8 +567,9 @@ export function App() {
                 />
               )}
               <main
+                key={screen}
                 className={cn(
-                  "flex min-w-0 flex-1 flex-col [container-type:inline-size]",
+                  "screen-in flex min-w-0 flex-1 flex-col [container-type:inline-size]",
                   screen === "wave" && hasMusic
                     ? "overflow-hidden bg-transparent p-0"
                     : "overflow-auto bg-bg-layer p-6",
