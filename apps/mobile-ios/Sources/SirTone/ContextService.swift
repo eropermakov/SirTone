@@ -35,12 +35,17 @@ final class ContextService: NSObject, ObservableObject, CLLocationManagerDelegat
     private let location = CLLocationManager()
     private weak var model: AppModel?
     private var motionNow = "unknown"
+    /// Set only after the person explicitly starts «Мой поток за рулём» from Auto.
+    private var autoDrivingForWave = false
     private var candidate: (kind: String, since: Date)?
     private var driveSince: Date?
     private var lastFix: CLLocation?
     private var weatherAt: Date?
     /// The person said «Отменить» to the card: the wave ignores context until it changes.
     private var dismissed: String?
+
+    /// Weak Auto hint only; it never identifies a car without a real audio route.
+    var automotiveMotion: Bool { motionNow == "automotive" }
 
     // The switches (all on by default except places, which ask first).
     var enabled: Bool { d.object(forKey: "ctxOn") as? Bool ?? true }
@@ -156,9 +161,23 @@ final class ContextService: NSObject, ObservableObject, CLLocationManagerDelegat
     }
 
     /// «Это машина» for the current Bluetooth output (Spotify cannot, `01d` M54).
-    func markCar(_ on: Bool) {
-        guard let routeID = bluetoothRouteID else { return }
+    func markCar(_ on: Bool, routeID: String? = nil) {
+        guard let routeID = routeID ?? bluetoothRouteID else { return }
         carRouteIDs = on ? Array(Set(carRouteIDs + [routeID])) : carRouteIDs.filter { $0 != routeID }
+        apply()
+    }
+
+    func setAutoDrivingForWave(_ active: Bool) {
+        guard autoDrivingForWave != active else { return }
+        autoDrivingForWave = active
+        apply()
+    }
+
+    /// Keep the legacy Wave-context cache in step with Garage deletion. IDs are local only.
+    func forgetCarRoutes(_ routeIDs: [String]) {
+        guard !routeIDs.isEmpty else { return }
+        let removed = Set(routeIDs)
+        carRouteIDs = carRouteIDs.filter { !removed.contains($0) }
         apply()
     }
 
@@ -276,7 +295,7 @@ final class ContextService: NSObject, ObservableObject, CLLocationManagerDelegat
         if enabled, model.musicOnly == false {
             let h = UInt8(Calendar.current.component(.hour, from: Date()))
             let here = usePlaces ? lastFix.flatMap(place(at:)) : nil
-            act = autoActivity(motion: useMotion ? motionNow : "unknown", car: inCar,
+            act = autoActivity(motion: useMotion ? motionNow : "unknown", car: inCar || autoDrivingForWave,
                                place: here, localHour: h)
         }
         if act != dismissed { dismissed = nil }

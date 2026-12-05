@@ -30,6 +30,7 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("../migrations/0009_copies.sql")),
     M::up(include_str!("../migrations/0010_web_covers.sql")),
     M::up(include_str!("../migrations/0011_search_history.sql")),
+    M::up(include_str!("../migrations/0012_auto.sql")),
 ];
 
 /// Current schema version (`PRAGMA user_version` and `meta.schema_version`).
@@ -300,6 +301,38 @@ mod frozen {
                 hash, *want,
                 "{name} changed — add a new migration instead (D-66)"
             );
+        }
+    }
+
+    #[test]
+    fn auto_migration_preserves_data_from_both_version_eleven_branches() {
+        use super::{Connection, MIGRATIONS, Migrations};
+
+        for prototype in [false, true] {
+            let mut connection = Connection::open_in_memory().unwrap();
+            Migrations::from_slice(&MIGRATIONS[..if prototype { 10 } else { 11 }])
+                .to_latest(&mut connection)
+                .unwrap();
+            if prototype {
+                let sql = include_str!("../migrations/0012_auto.sql");
+                connection
+                    .execute_batch(sql.split("-- A device").next().unwrap())
+                    .unwrap();
+                connection.execute_batch("INSERT INTO auto_settings VALUES ('test', 'kept', 0); PRAGMA user_version=11;").unwrap();
+            } else {
+                connection
+                    .execute_batch("INSERT INTO search_history VALUES ('test', 'kept', 0);")
+                    .unwrap();
+            }
+            Migrations::from_slice(MIGRATIONS)
+                .to_latest(&mut connection)
+                .unwrap();
+            for table in ["auto_settings", "search_history"] {
+                let count: u32 = connection
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap();
+                assert_eq!(count, u32::from((table == "auto_settings") == prototype));
+            }
         }
     }
 }

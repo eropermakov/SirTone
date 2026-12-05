@@ -59,6 +59,30 @@ final class AppModel: ObservableObject {
     @Published var deleting: DeleteRequest?
     /// «Хранилище»: what the library keeps; making copies shows its progress here.
     @Published private(set) var storage: StorageInfo?
+    @Published private(set) var carProfiles: [CarProfileItem] = []
+    @Published private(set) var autoActive = false
+    @Published private(set) var autoOffer = false
+    @Published private(set) var autoTuneOffer = false
+    private var autoTuneOfferedSession = false
+    @Published private(set) var autoScreenPresented = false
+    /// `personal` / `remembered` while a stored route is active; `ephemeral` for a one-off route.
+    @Published private(set) var activeAutoProfileKind: String?
+    @Published private(set) var activeAutoProfileID: String?
+    private var activeAutoScreenPolicy = "foreground"
+    /// Closing the Auto screen is an explicit session choice, not a reason to end playback.
+    private var autoScreenDismissedByUser = false
+    /// Notifications can repeat for the same output. A route key makes entering Auto idempotent.
+    private var activeAutoRouteKey: String?
+    private var autoSession = AutoSession(state: .normal, routeGeneration: 0, userPaused: false)
+    /// A refusal belongs to the current application route session, not to one noisy notification
+    /// generation. It is deliberately memory-only: relaunching begins a new relevant session.
+    private var autoRejectedRoute: String?
+    /// The ordinary EQ is restored after an Auto trip; Quick Sound never leaks into it silently.
+    private var autoSoundBaseline: SoundPrefs.Eq?
+    /// A drive-only Wave constraint. It never overwrites the person's ordinary Wave tuning.
+    private var autoWaveTuning: WaveTuning?
+    private var autoScreenVisible = false
+    private var appInForeground = false
     @Published private(set) var copying: (done: Int, total: Int)?
 
     /// Inbox folder names the hub and the app agree on (`sirtone-devicelink::appfiles`).
@@ -68,6 +92,7 @@ final class AppModel: ObservableObject {
     private var opened = false
 
     private var powerObserver: NSObjectProtocol?
+    private var thermalObserver: NSObjectProtocol?
 
     init() {
         playback.attach(model: self)
@@ -76,7 +101,15 @@ final class AppModel: ObservableObject {
         powerObserver = NotificationCenter.default.addObserver(
             forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
+            MainActor.assumeIsolated {
+                self?.objectWillChange.send()
+                self?.updateAutoIdleTimer()
+            }
+        }
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateAutoIdleTimer() }
         }
     }
 
@@ -120,6 +153,10 @@ final class AppModel: ObservableObject {
             self.wave = wave
             context.refresh()
             await refresh()
+            await refreshCarProfiles()
+            // A car can already be connected when the app launches; `routeChangeNotification`
+            // will not necessarily fire for this initial snapshot.
+            if autoCoreEnabled { routeChangedForAuto(autoRouteMonitor.current) }
             await pickUp()
         }
     }
@@ -131,11 +168,361 @@ final class AppModel: ObservableObject {
         Task { await pickUp() }
     }
 
+    func setAppForeground(_ foreground: Bool) {
+        appInForeground = foreground
+        if !foreground {
+            autoScreenPresented = false
+        } else if autoActive,
+                  autoFeatures.enabled(.screen),
+                  activeAutoScreenPolicy != "off",
+                  !autoScreenDismissedByUser {
+            // Returning to an already active Auto session is the first point at which iOS
+            // permits us to show its screen. We never surface it over Lock Screen/background.
+            autoScreenPresented = true
+        }
+        updateAutoIdleTimer()
+    }
+
     func refresh() async {
         guard let lib = library else { return }
         counts = await Task.detached { try? lib.counts() }.value
         storage = await Task.detached { try? lib.storageInfo() }.value
         revision += 1
+    }
+
+    func refreshCarProfiles() async {
+        guard let lib = library else { return }
+        carProfiles = await Task.detached { (try? lib.carProfiles()) ?? [] }.value
+    }
+
+    /// Explicit action only: a route is never remembered from its display name or motion.
+    func rememberCurrentCar() {
+        guard let lib = library, let id = autoRouteMonitor.current.portID,
+              supportedAutoTransport(autoRouteMonitor.current.transport) else { return }
+        let route = autoRouteMonitor.current
+        let transport = route.transport.rawValue
+        if carProfiles.contains(where: { profile in
+            profile.matchers.contains { $0.transport == transport && $0.portId == id }
+        }) {
+            context.markCar(true, routeID: id)
+            return
+        }
+        let profile = CarProfileItem(
+            id: UUID().uuidString, kind: "personal", displayName: route.portName,
+            autostartPolicy: "auto", uiPreset: nil, audioPresetId: nil,
+            wavePreferencesJson: "{}", allowAutotuneSuggestion: true,
+            screenPolicy: "foreground", updatedAt: 0,
+            matchers: [CarRouteMatcherItem(transport: transport, portId: id,
+                portName: route.portName, confidence: 80)]
+        )
+        Task {
+            let saved = await Task.detached { (try? lib.saveCarProfile(profile: profile)) != nil }.value
+            if saved { context.markCar(true, routeID: id); await refreshCarProfiles() }
+        }
+    }
+
+    /// Promote the current one-off route from the Auto player without matching a display name.
+    func rememberCurrentAutoCar() {
+        guard activeAutoProfileKind == "ephemeral" else { return }
+        rememberCurrentCar()
+    }
+
+    var canRememberCurrentAutoCar: Bool {
+        activeAutoProfileKind == "ephemeral" && canRememberCurrentCar
+    }
+
+    func forgetCarProfile(_ id: String) {
+        guard let lib = library else { return }
+        let routeIDs = carProfiles.first { $0.id == id }?.matchers.compactMap(\.portId) ?? []
+        Task {
+            let removed = await Task.detached { (try? lib.forgetCarProfile(id: id)) ?? false }.value
+            if removed {
+                context.forgetCarRoutes(routeIDs)
+                await refreshCarProfiles()
+            }
+        }
+    }
+
+    func renameCarProfile(_ id: String, name: String) {
+        guard let profile = carProfiles.first(where: { $0.id == id }) else { return }
+        saveCarProfile(replacing: profile, displayName: name,
+                       autostartPolicy: profile.autostartPolicy,
+                       screenPolicy: profile.screenPolicy,
+                       allowAutotuneSuggestion: profile.allowAutotuneSuggestion)
+    }
+
+    func setCarProfileAutostart(_ id: String, enabled: Bool) {
+        guard let profile = carProfiles.first(where: { $0.id == id }) else { return }
+        saveCarProfile(replacing: profile, displayName: profile.displayName,
+                       autostartPolicy: enabled ? "auto" : "manual",
+                       screenPolicy: profile.screenPolicy,
+                       allowAutotuneSuggestion: profile.allowAutotuneSuggestion)
+    }
+
+    func setCarProfileScreen(_ id: String, enabled: Bool) {
+        guard let profile = carProfiles.first(where: { $0.id == id }) else { return }
+        saveCarProfile(replacing: profile, displayName: profile.displayName,
+                       autostartPolicy: profile.autostartPolicy,
+                       screenPolicy: enabled ? "foreground" : "off",
+                       allowAutotuneSuggestion: profile.allowAutotuneSuggestion)
+    }
+
+    func setCarProfileAutoTune(_ id: String, enabled: Bool) {
+        guard let profile = carProfiles.first(where: { $0.id == id }) else { return }
+        saveCarProfile(replacing: profile, displayName: profile.displayName,
+                       autostartPolicy: profile.autostartPolicy,
+                       screenPolicy: profile.screenPolicy,
+                       allowAutotuneSuggestion: enabled)
+    }
+
+    private func saveCarProfile(
+        replacing profile: CarProfileItem, displayName: String?, autostartPolicy: String,
+        screenPolicy: String, allowAutotuneSuggestion: Bool
+    ) {
+        guard let lib = library else { return }
+        let normalized = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updated = CarProfileItem(
+            id: profile.id, kind: profile.kind,
+            displayName: normalized?.isEmpty == false ? normalized : nil,
+            autostartPolicy: autostartPolicy, uiPreset: profile.uiPreset,
+            audioPresetId: profile.audioPresetId, wavePreferencesJson: profile.wavePreferencesJson,
+            allowAutotuneSuggestion: profile.allowAutotuneSuggestion,
+            screenPolicy: screenPolicy, updatedAt: profile.updatedAt,
+            matchers: profile.matchers
+        )
+        Task {
+            let saved = await Task.detached { (try? lib.saveCarProfile(profile: updated)) != nil }.value
+            if saved { await refreshCarProfiles() }
+        }
+    }
+
+    func routeChangedForAuto(_ route: AudioRouteSnapshot) {
+        guard autoFeatures.enabled(.core) else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 750_000_000)
+            guard autoFeatures.enabled(.core),
+                  autoRouteMonitor.current.generation == route.generation else { return }
+            if route.lostPrivateOutput {
+                let loss = autoReduce(session: autoSession, input: AutoInput(
+                    generation: route.generation, actualOutput: false, knownCar: false,
+                    supportedOutput: false, carEvidence: false, conflictingOutput: false,
+                    manualOn: false, userRejected: false, userPaused: playback.pausedByUser
+                ))
+                autoSession = loss.session
+                leaveAuto(preserveOfferSuppression: true)
+                playback.pauseForAutoSafety()
+                return
+            }
+            let matchedProfile = carProfiles.first { profile in
+                profile.matchers.contains { $0.transport == route.transport.rawValue && $0.portId == route.portID }
+            }
+            let knownProfile = matchedProfile?.autostartPolicy == "auto" ? matchedProfile : nil
+            let known = knownProfile != nil
+            let supported = supportedAutoTransport(route.transport)
+            let routeKey = autoRouteKey(route)
+            if supported, autoRejectedRoute != routeKey { autoRejectedRoute = nil }
+            let rejected = autoRejectedRoute == routeKey
+            let result = autoReduce(session: autoSession, input: AutoInput(
+                generation: route.generation, actualOutput: route.outputAvailable, knownCar: known,
+                supportedOutput: supported, carEvidence: context.automotiveMotion,
+                conflictingOutput: route.transport == .wired, manualOn: false,
+                userRejected: rejected, userPaused: playback.pausedByUser
+            ))
+            autoSession = result.session
+            switch result.decision.action {
+            case .enterKnown:
+                enterAuto(profile: knownProfile)
+            case .offerUnknown: autoOffer = true
+            case .pauseForUnsafeRoute:
+                leaveAuto()
+                playback.pauseForAutoSafety()
+            case .exit:
+                leaveAuto()
+            default: break
+            }
+        }
+    }
+
+    func acceptAutoOffer() {
+        enterAuto(profile: nil)
+    }
+    func rejectAutoOffer() {
+        autoRejectedRoute = autoRouteKey(autoRouteMonitor.current)
+        autoOffer = false
+    }
+
+    private func autoRouteKey(_ route: AudioRouteSnapshot) -> String {
+        "\(route.transport.rawValue):\(route.portID ?? "unknown")"
+    }
+
+    var canRememberCurrentCar: Bool {
+        autoRouteMonitor.current.portID != nil && supportedAutoTransport(autoRouteMonitor.current.transport)
+    }
+
+    var autoCoreEnabled: Bool { autoFeatures.enabled(.core) }
+    var autoKeepScreenAwake: Bool { UserDefaults.standard.bool(forKey: "autoKeepScreenAwake") }
+
+    func setAutoFeature(_ feature: AutoFeature, enabled: Bool) {
+        autoFeatures.set(feature, enabled: enabled)
+        objectWillChange.send()
+        if feature == .core, enabled { routeChangedForAuto(autoRouteMonitor.current) }
+        if feature == .core, !enabled { leaveAuto() }
+        if feature == .soundQuick, !enabled, let baseline = autoSoundBaseline {
+            SoundPrefs.setEq(baseline)
+            playback.applyEq()
+            autoSoundBaseline = nil
+        }
+        if feature == .screen, !enabled {
+            autoScreenPresented = false
+            updateAutoIdleTimer()
+        }
+        if feature == .screen, enabled, autoActive, appInForeground,
+           activeAutoScreenPolicy != "off" {
+            autoScreenDismissedByUser = false
+            autoScreenPresented = true
+        }
+        if feature == .tuneOffer, !enabled { autoTuneOffer = false }
+    }
+
+    func setAutoKeepScreenAwake(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "autoKeepScreenAwake")
+        updateAutoIdleTimer()
+        objectWillChange.send()
+    }
+
+    /// Explicit fallback for ambiguous AUX/USB routes. This is the only path that may enter Auto
+    /// without a stored matcher or vehicle evidence; it still requires an actual output.
+    func enterAutoManually() {
+        guard autoCoreEnabled else { return }
+        let route = autoRouteMonitor.current
+        guard route.outputAvailable else { return }
+        let profile = carProfiles.first { profile in
+            profile.matchers.contains { $0.transport == route.transport.rawValue && $0.portId == route.portID }
+        }
+        let result = autoReduce(session: autoSession, input: AutoInput(
+            generation: route.generation, actualOutput: true, knownCar: false,
+            supportedOutput: supportedAutoTransport(route.transport), carEvidence: false,
+            conflictingOutput: false, manualOn: true, userRejected: false,
+            userPaused: playback.pausedByUser
+        ))
+        autoSession = result.session
+        if result.decision.action == .enterKnown { enterAuto(profile: profile) }
+    }
+
+    private func supportedAutoTransport(_ transport: AutoRouteTransport) -> Bool {
+        [.bluetooth, .usb, .carPlay].contains(transport)
+    }
+
+    func dismissAutoScreen() {
+        autoScreenDismissedByUser = true
+        autoScreenPresented = false
+    }
+
+    func acceptAutoTuneOffer() { autoTuneOffer = false }
+    func rejectAutoTuneOffer() { autoTuneOffer = false }
+
+    func setAutoScreenVisible(_ visible: Bool) {
+        autoScreenVisible = visible
+        updateAutoIdleTimer()
+    }
+
+    func applyAutoQuickPreset(_ id: String) {
+        guard autoActive, let preset = eqPresets().first(where: { $0.id == id }) else { return }
+        SoundPrefs.setEq(.init(on: true, preamp: 0, bands: preset.bandsDb))
+        playback.applyEq()
+    }
+
+    func resetAutoQuickSound() {
+        guard let baseline = autoSoundBaseline else { return }
+        SoundPrefs.setEq(baseline)
+        playback.applyEq()
+    }
+
+    func saveAutoQuickPreset(_ presetID: String) {
+        guard let id = activeAutoProfileID,
+              let profile = carProfiles.first(where: { $0.id == id }) else { return }
+        let updated = CarProfileItem(
+            id: profile.id, kind: profile.kind, displayName: profile.displayName,
+            autostartPolicy: profile.autostartPolicy, uiPreset: profile.uiPreset,
+            audioPresetId: presetID, wavePreferencesJson: profile.wavePreferencesJson,
+            allowAutotuneSuggestion: profile.allowAutotuneSuggestion,
+            screenPolicy: profile.screenPolicy, updatedAt: profile.updatedAt,
+            matchers: profile.matchers
+        )
+        persistCarProfile(updated)
+    }
+
+    private func enterAuto(profile: CarProfileItem?) {
+        let routeKey = autoRouteKey(autoRouteMonitor.current)
+        let startsNewRouteSession = !autoActive || activeAutoRouteKey != routeKey
+        if !autoActive { autoSoundBaseline = SoundPrefs.eq }
+        autoOffer = false
+        autoActive = true
+        activeAutoProfileKind = profile?.kind ?? "ephemeral"
+        activeAutoProfileID = profile?.id
+        activeAutoScreenPolicy = profile?.screenPolicy ?? "foreground"
+        activeAutoRouteKey = routeKey
+        if startsNewRouteSession {
+            autoScreenDismissedByUser = false
+            autoScreenPresented = autoFeatures.enabled(.screen)
+                && activeAutoScreenPolicy != "off"
+                && appInForeground
+            autoTuneOfferedSession = false
+        }
+        if startsNewRouteSession,
+           autoFeatures.enabled(.tuneOffer),
+           profile?.allowAutotuneSuggestion ?? true {
+            autoTuneOffer = true
+            autoTuneOfferedSession = true
+        }
+        if autoFeatures.enabled(.soundQuick), let presetID = profile?.audioPresetId {
+            applyAutoQuickPreset(presetID)
+        }
+    }
+
+    private func leaveAuto(preserveOfferSuppression: Bool = false) {
+        context.setAutoDrivingForWave(false)
+        if autoWaveTuning != nil, waveProfile == "my_wave", let wave {
+            _ = try? wave.tune(tuning: tuning)
+            playback.retune()
+        }
+        autoWaveTuning = nil
+        if let baseline = autoSoundBaseline {
+            SoundPrefs.setEq(baseline)
+            playback.applyEq()
+        }
+        autoSoundBaseline = nil
+        autoActive = false
+        autoOffer = false
+        autoTuneOffer = false
+        if !preserveOfferSuppression { autoTuneOfferedSession = false }
+        autoScreenPresented = false
+        autoScreenVisible = false
+        updateAutoIdleTimer()
+        activeAutoProfileKind = nil
+        activeAutoProfileID = nil
+        activeAutoScreenPolicy = "foreground"
+        autoScreenDismissedByUser = false
+        activeAutoRouteKey = nil
+    }
+
+    private func persistCarProfile(_ profile: CarProfileItem) {
+        guard let lib = library else { return }
+        Task {
+            let saved = await Task.detached { (try? lib.saveCarProfile(profile: profile)) != nil }.value
+            if saved { await refreshCarProfiles() }
+        }
+    }
+
+    private func updateAutoIdleTimer() {
+        let thermalOK = ProcessInfo.processInfo.thermalState.rawValue
+            < ProcessInfo.ThermalState.serious.rawValue
+        UIApplication.shared.isIdleTimerDisabled = autoKeepScreenAwake
+            && autoActive
+            && autoScreenVisible
+            && appInForeground
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && thermalOK
     }
 
     // MARK: Storage (D-146)
@@ -233,14 +620,18 @@ final class AppModel: ObservableObject {
     }
 
     /// The big start: «Моя волна» (back from «Засыпательная», if that was the last one).
-    func startWave(profile: String = "my_wave") {
+    func startWave(profile: String = "my_wave", tuningOverride: WaveTuning? = nil) {
         guard let lib = library else { return }
         context.promptOnce()
         if profile == waveProfile, wave != nil {
+            if let tuningOverride, let wave {
+                _ = try? wave.tune(tuning: tuningOverride)
+                playback.retune()
+            }
             playback.startWave()
             return
         }
-        let t = tuning
+        let t = tuningOverride ?? tuning
         Task {
             let w = await Task.detached { () -> Wave? in
                 guard let w = try? Wave.startProfile(library: lib, profile: profile) else { return nil }
@@ -252,6 +643,21 @@ final class AppModel: ObservableObject {
             waveProfile = profile
             playback.startWave()
         }
+    }
+
+    /// Explicit only: no Auto route event is allowed to replace a playing queue with Wave.
+    func startAutoDrivingWave(character: String? = nil) {
+        guard autoActive else { return }
+        context.setAutoDrivingForWave(true)
+        var driveTuning = tuning
+        switch character {
+        case "calm": driveTuning.character = ["calm"]
+        case "energetic": driveTuning.character = ["energetic"]
+        case "night": driveTuning.daypart = 5
+        default: break
+        }
+        autoWaveTuning = driveTuning
+        startWave(profile: "my_wave", tuningOverride: driveTuning)
     }
 
     /// «Сила влияний» (S07): season, context, events, 0…2 (1 — as the profile says).

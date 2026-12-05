@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod art;
 pub mod artists;
+pub mod car_profiles;
 pub mod collection;
 pub mod continuation;
 pub mod copies;

@@ -47,6 +47,13 @@ struct RootView: View {
         .environment(\.palette, p)
         .preferredColorScheme(app.preferredScheme)
         .modifier(Toast(text: $playback.notice))
+        .overlay(alignment: .top) {
+            if app.autoOffer { AutoEntryBanner() }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { app.autoScreenPresented && onboarded && !expanded },
+            set: { if !$0 { app.dismissAutoScreen() } }
+        )) { AutoPlayerView().environment(\.palette, p) }
         .manageHost(active: !expanded)
         .fullScreenCover(isPresented: $expanded) {
             NowPlayingView().environment(\.palette, p)
@@ -62,15 +69,20 @@ struct RootView: View {
             app.pendingImport = []
             app.importURLs(urls, quality: q)
         }
-        .onAppear { app.open() }
+        .onAppear {
+            app.setAppForeground(phase == .active)
+            app.open()
+        }
         .onChange(of: phase) { _, now in
             app.playback.setOnScreen(now == .active)
+            app.setAppForeground(now == .active)
             if now == .active {
                 Task { await Diagnostics.shared.start() }
                 app.becameActive()
             }
             if now == .background { Task { await Diagnostics.shared.finish() } }
         }
+        .onReceive(app.autoRouteMonitor.$current) { route in app.routeChangedForAuto(route) }
     }
 
     /// On iOS 26+ as Apple Music (D-169): system glass tabs that shrink on scroll, «Поиск» as

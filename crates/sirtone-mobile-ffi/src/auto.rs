@@ -102,10 +102,8 @@ pub fn reduce_auto(session: &mut AutoSession, input: AutoInput) -> AutoDecision 
         session.state = AutoState::AutoActive;
         return decision(session.state, AutoAction::EnterKnown, "manual_on");
     }
-    if input.known_car && input.supported_output && !input.conflicting_output {
-        session.state = AutoState::AutoActive;
-        return decision(session.state, AutoAction::EnterKnown, "known_car_route");
-    }
+    // An explicit «Not now» outranks even a stored profile for this route session.
+    // A new relevant session is normalized by Swift with `user_rejected = false`.
     if input.user_rejected {
         session.state = AutoState::AutoSuspended;
         return decision(
@@ -113,6 +111,10 @@ pub fn reduce_auto(session: &mut AutoSession, input: AutoInput) -> AutoDecision 
             AutoAction::SuppressOffer,
             "rejected_in_session",
         );
+    }
+    if input.known_car && input.supported_output && !input.conflicting_output {
+        session.state = AutoState::AutoActive;
+        return decision(session.state, AutoAction::EnterKnown, "known_car_route");
     }
     if input.supported_output && input.car_evidence && !input.conflicting_output {
         session.state = AutoState::AwaitConfirmation;
@@ -199,6 +201,41 @@ mod tests {
     }
 
     #[test]
+    fn rejection_survives_a_short_route_loss_for_the_same_session() {
+        let mut session = AutoSession::default();
+        let mut candidate = input(1);
+        candidate.supported_output = true;
+        candidate.car_evidence = true;
+        assert_eq!(
+            reduce_auto(&mut session, candidate).action,
+            AutoAction::OfferUnknown
+        );
+
+        let mut rejected = candidate;
+        rejected.generation = 2;
+        rejected.user_rejected = true;
+        assert_eq!(
+            reduce_auto(&mut session, rejected).action,
+            AutoAction::SuppressOffer
+        );
+
+        let mut lost = input(3);
+        lost.actual_output = false;
+        assert_eq!(
+            reduce_auto(&mut session, lost).action,
+            AutoAction::PauseForUnsafeRoute
+        );
+
+        let mut reconnected = candidate;
+        reconnected.generation = 4;
+        reconnected.user_rejected = true;
+        assert_eq!(
+            reduce_auto(&mut session, reconnected).action,
+            AutoAction::SuppressOffer
+        );
+    }
+
+    #[test]
     fn lost_output_pauses_and_late_route_cannot_reenter() {
         let mut session = AutoSession::default();
         let mut known = input(4);
@@ -233,5 +270,20 @@ mod tests {
             reduce_auto(&mut session, forced).action,
             AutoAction::EnterKnown
         );
+    }
+
+    #[test]
+    fn not_now_suppresses_a_known_route_until_the_next_session() {
+        let mut session = AutoSession::default();
+        let mut route = input(1);
+        route.known_car = true;
+        route.supported_output = true;
+        route.user_rejected = true;
+
+        assert_eq!(
+            reduce_auto(&mut session, route).action,
+            AutoAction::SuppressOffer
+        );
+        assert_eq!(session.state, AutoState::AutoSuspended);
     }
 }

@@ -200,6 +200,9 @@ final class Playback: ObservableObject {
         pauseCore()
     }
 
+    /// Route-loss safeguard: it never resumes playback on its own.
+    func pauseForAutoSafety() { pauseForSystem() }
+
     private func pauseCore() {
         finishMix()
         core.pause()

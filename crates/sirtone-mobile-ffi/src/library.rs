@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
-use sirtone_library::{LibraryError, Medium, collection, feedback, repo, search};
+use sirtone_library::{LibraryError, Medium, car_profiles, collection, feedback, repo, search};
 
 use crate::CoreError;
 
@@ -72,6 +72,81 @@ pub struct SearchResults {
     pub tracks: Vec<TrackItem>,
     pub artists: Vec<NamedItem>,
     pub albums: Vec<NamedItem>,
+}
+
+/// A local, confirmed automobile matcher. `port_name` is display-only; matching uses `port_id`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CarRouteMatcherItem {
+    pub transport: String,
+    pub port_id: String,
+    pub port_name: Option<String>,
+    pub confidence: u8,
+}
+
+/// Persistent Auto profile. Ephemeral car-share profiles deliberately never cross this boundary.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CarProfileItem {
+    pub id: String,
+    pub kind: String,
+    pub display_name: Option<String>,
+    pub autostart_policy: String,
+    pub ui_preset: Option<String>,
+    pub audio_preset_id: Option<String>,
+    pub wave_preferences_json: String,
+    pub allow_autotune_suggestion: bool,
+    pub screen_policy: String,
+    pub updated_at: i64,
+    pub matchers: Vec<CarRouteMatcherItem>,
+}
+
+fn car_item(profile: car_profiles::CarProfile) -> CarProfileItem {
+    CarProfileItem {
+        id: profile.id,
+        kind: profile.kind,
+        display_name: profile.display_name,
+        autostart_policy: profile.autostart_policy,
+        ui_preset: profile.ui_preset,
+        audio_preset_id: profile.audio_preset_id,
+        wave_preferences_json: profile.wave_preferences_json,
+        allow_autotune_suggestion: profile.allow_autotune_suggestion,
+        screen_policy: profile.screen_policy,
+        updated_at: profile.updated_at,
+        matchers: profile
+            .matchers
+            .into_iter()
+            .map(|m| CarRouteMatcherItem {
+                transport: m.transport,
+                port_id: m.port_id,
+                port_name: m.port_name,
+                confidence: m.confidence,
+            })
+            .collect(),
+    }
+}
+
+fn car_profile(item: CarProfileItem) -> car_profiles::CarProfile {
+    car_profiles::CarProfile {
+        id: item.id,
+        kind: item.kind,
+        display_name: item.display_name,
+        autostart_policy: item.autostart_policy,
+        ui_preset: item.ui_preset,
+        audio_preset_id: item.audio_preset_id,
+        wave_preferences_json: item.wave_preferences_json,
+        allow_autotune_suggestion: item.allow_autotune_suggestion,
+        screen_policy: item.screen_policy,
+        updated_at: item.updated_at,
+        matchers: item
+            .matchers
+            .into_iter()
+            .map(|m| car_profiles::CarRouteMatcher {
+                transport: m.transport,
+                port_id: m.port_id,
+                port_name: m.port_name,
+                confidence: m.confidence,
+            })
+            .collect(),
+    }
 }
 
 pub(crate) fn item(t: repo::TrackRow) -> TrackItem {
@@ -171,6 +246,23 @@ impl Library {
             duration_ms: c.duration_ms,
             bytes: c.bytes,
         })
+    }
+
+    /// «Гараж»: only profiles explicitly made persistent by the person.
+    pub fn car_profiles(&self) -> Result<Vec<CarProfileItem>, CoreError> {
+        Ok(car_profiles::list(&self.db())?
+            .into_iter()
+            .map(car_item)
+            .collect())
+    }
+
+    pub fn save_car_profile(&self, profile: CarProfileItem) -> Result<(), CoreError> {
+        car_profiles::save(&mut self.db(), &car_profile(profile))?;
+        Ok(())
+    }
+
+    pub fn forget_car_profile(&self, id: String) -> Result<bool, CoreError> {
+        Ok(car_profiles::delete(&self.db(), &id)?)
     }
 
     /// One page of every track by title (S02 «Треки»).

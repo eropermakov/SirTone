@@ -20,6 +20,14 @@ enum SoundPrefs {
                   bands: bands.count == 10 ? bands : Array(repeating: 0, count: 10))
     }
 
+    /// One shared EQ writer for Settings and Auto Quick. The audio graph is updated separately by
+    /// Playback, so this method deliberately has no audio-thread side effects.
+    static func setEq(_ eq: Eq) {
+        d.set(eq.on, forKey: "eqOn")
+        d.set(eq.bands.map { String($0) }.joined(separator: ","), forKey: "eqBands")
+        d.set("custom", forKey: "eqPreset")
+    }
+
     /// The target, LUFS; `nil` — normalization off.
     static var normTarget: Float? {
         let t = d.object(forKey: "normTarget") as? Double ?? -14
