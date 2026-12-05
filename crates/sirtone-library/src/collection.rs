@@ -59,8 +59,7 @@ fn finish<T>(rows: Vec<T>, last: Option<Cursor>, limit: u32) -> (Vec<T>, Option<
 }
 
 /// Canonical artists that have at least one playable track, by name.
-/// The artist's picture until a photo source exists (D-114): the cover of their album with the
-/// most tracks here (ties — the newer album). `None` — no album of theirs has a cover.
+/// A cached artist photo, then the cover of one of their tracks (D-189).
 pub fn artist_covers(
     conn: &Connection,
     ids: &[ArtistId],
@@ -73,8 +72,6 @@ pub fn artist_covers(
          WHERE ta.artist_id = ?1
          GROUP BY al.id ORDER BY count(*) DESC, al.id DESC LIMIT 1",
     )?;
-    // No album cover: the photo from the web (D-173), then the cover of their newest single
-    // (D-174).
     let mut photo = conn.prepare_cached(
         "SELECT cv.hash FROM artist a JOIN cover cv ON cv.id = a.photo_cover_id WHERE a.id = ?1",
     )?;
@@ -86,10 +83,10 @@ pub fn artist_covers(
     )?;
     let mut out = std::collections::HashMap::new();
     for id in ids {
-        if let Ok(h) = st
+        if let Ok(h) = photo
             .query_row([id], |r| r.get::<_, String>(0))
-            .or_else(|_| photo.query_row([id], |r| r.get::<_, String>(0)))
             .or_else(|_| single.query_row([id], |r| r.get::<_, String>(0)))
+            .or_else(|_| st.query_row([id], |r| r.get::<_, String>(0)))
         {
             out.insert(*id, h);
         }

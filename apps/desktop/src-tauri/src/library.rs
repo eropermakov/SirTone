@@ -1457,10 +1457,14 @@ pub fn collection_albums(
 #[tauri::command(async)]
 #[specta::specta]
 pub fn collection_artists(
+    app: AppHandle,
     lib: State<'_, Library>,
     after: Option<PageCursor>,
     limit: u32,
 ) -> Result<ArtistPage, AppError> {
+    if after.is_none() {
+        crate::covers_online::kick(&app);
+    }
     let cur = after.map(|c| Cursor {
         key: c.key,
         id: i64::from(c.id),

@@ -9,8 +9,6 @@ use sirtone_core::text::norm;
 use crate::identify::similarity;
 
 const MIN_SIMILARITY: f64 = 0.8;
-/// A person's photo needs an almost exact name (D-173).
-const MIN_ARTIST: f64 = 0.9;
 
 fn same_album(found: &str, wanted: &str) -> bool {
     if similarity(found, wanted) >= MIN_SIMILARITY {
@@ -73,18 +71,21 @@ pub fn deezer_artist_path(artist: &str, encode: impl Fn(&str) -> String) -> Stri
     )
 }
 
-/// The photo (`picture_xl`) of the artist whose name is almost exactly the wanted one.
+/// Require one exact normalized name and reject ambiguous same-name results.
 pub fn deezer_artist_pick(json: &[u8], artist: &str) -> Option<String> {
     let v: Value = serde_json::from_slice(json).ok()?;
-    v.get("data")?.as_array()?.iter().find_map(|d| {
-        let name = d.get("name")?.as_str()?;
-        if similarity(name, artist) < MIN_ARTIST {
-            return None;
-        }
-        // Deezer's «no picture» placeholder has an empty hash in its path (`/artist//`).
-        let path = image_path(d.get("picture_xl")?.as_str()?, "dzcdn.net/")?;
-        (!path.contains("//")).then_some(path)
-    })
+    let wanted = norm(artist)?;
+    let mut matching = v
+        .get("data")?
+        .as_array()?
+        .iter()
+        .filter(|entry| entry["name"].as_str().and_then(norm).as_ref() == Some(&wanted));
+    let artist = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let path = image_path(artist["picture_xl"].as_str()?, "dzcdn.net/")?;
+    (!path.contains("//")).then_some(path)
 }
 
 /// Deezer track search: `search/track?q=artist:"…" track:"…"` (D-173).
@@ -117,6 +118,15 @@ fn image_path(url: &str, site: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artist_photo_rejects_two_people_with_the_same_name() {
+        let json = br#"{"data":[
+          {"name":"Echo","picture_xl":"https://cdn-images.dzcdn.net/images/artist/one/photo.jpg"},
+          {"name":"Echo","picture_xl":"https://cdn-images.dzcdn.net/images/artist/two/photo.jpg"}
+        ]}"#;
+        assert_eq!(deezer_artist_pick(json, "Echo"), None);
+    }
 
     #[test]
     fn deezer_takes_the_matching_album() {

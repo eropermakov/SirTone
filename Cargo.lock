@@ -7331,6 +7331,7 @@ dependencies = [
  "sirtone-audio",
  "sirtone-core",
  "sirtone-library",
+ "sirtone-net",
  "sirtone-playback",
  "sirtone-recognize",
  "sirtone-sync",

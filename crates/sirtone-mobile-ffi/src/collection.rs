@@ -217,6 +217,59 @@ impl Library {
             .flatten()
     }
 
+    pub fn artist_cover(&self, artist_id: i64) -> Option<String> {
+        self.with(|c| collection::artist_covers(c, &[artist_id]))
+            .ok()?
+            .remove(&artist_id)
+    }
+
+    /// Explicitly called by the phone's foreground artwork tasks when network use is allowed.
+    pub fn fetch_artist_cover(&self, artist_id: i64, name: String) -> Option<String> {
+        use sirtone_net::{Host, Net, Reqwest, encode};
+        use sirtone_recognize::web_covers::{deezer_artist_path, deezer_artist_pick};
+        use std::sync::OnceLock;
+
+        if self
+            .with(|c| covers::artist_photo(c, artist_id))
+            .ok()?
+            .is_some()
+        {
+            return self.artist_cover(artist_id);
+        }
+        static NET: OnceLock<Option<Net>> = OnceLock::new();
+        let net = NET
+            .get_or_init(|| {
+                let transport = Reqwest::new().ok()?;
+                Some(Net::new(
+                    Box::new(transport),
+                    concat!(
+                        "SirTone/",
+                        env!("CARGO_PKG_VERSION"),
+                        " (https://github.com/eropermakov/SirTone)"
+                    )
+                    .into(),
+                ))
+            })
+            .as_ref()?;
+        let json = net
+            .get(Host::Deezer, &deezer_artist_path(&name, encode))
+            .ok()?;
+        let path = deezer_artist_pick(&json, &name)?;
+        let bytes = net.get(Host::DeezerImages, &path).ok()?;
+        let root = self.root();
+        self.with(|c| {
+            let cover = covers::store(
+                c,
+                Path::new(&root),
+                &bytes,
+                sirtone_core::ports::CoverSource::Caa,
+            )?;
+            covers::link_artist(c, artist_id, cover)
+        })
+        .ok()?;
+        self.artist_cover(artist_id)
+    }
+
     /// Manual playlists (S02 «Плейлисты»); smart ones are the PC's.
     pub fn playlists(&self) -> Result<Vec<PlaylistItem>, CoreError> {
         let rows = self.with(|c| playlists::list(c))?;

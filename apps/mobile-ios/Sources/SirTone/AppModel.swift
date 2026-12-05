@@ -49,6 +49,11 @@ final class AppModel: ObservableObject {
     @AppStorage("musicOnlyWithLowPower") var musicOnlyWithLowPower = true
     /// Files waiting for the person to choose their quality («Поделиться», «Открыть в»).
     @Published var pendingImport: [URL] = []
+    private var requestedArtistPhotos: Set<Int64> = []
+
+    func beginArtistPhotoLookup(_ id: Int64) -> Bool {
+        !context.offline && !musicOnly && requestedArtistPhotos.insert(id).inserted
+    }
     /// «Добавить в плейлист» and «Удалить с телефона» waiting for an answer (D-165).
     @Published var adding: AddRequest?
     @Published var deleting: DeleteRequest?

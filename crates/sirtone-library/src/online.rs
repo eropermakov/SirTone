@@ -127,9 +127,6 @@ pub fn artists_for_photo(
          WHERE a.merged_into IS NULL AND a.photo_cover_id IS NULL
            AND EXISTS (SELECT 1 FROM track_artist ta JOIN track t ON t.id = ta.track_id
                        WHERE ta.artist_id = a.id AND t.state = 'ok')
-           AND NOT EXISTS (SELECT 1 FROM track_artist ta JOIN track t ON t.id = ta.track_id
-                           JOIN album al ON al.id = t.album_id
-                           WHERE ta.artist_id = a.id AND t.state = 'ok' AND al.cover_id IS NOT NULL)
          ORDER BY a.id LIMIT ?1",
     )?;
     let rows = st

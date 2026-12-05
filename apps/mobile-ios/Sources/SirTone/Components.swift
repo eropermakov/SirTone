@@ -12,6 +12,7 @@ struct Artwork: View {
     let hash: String?
     var size: CGFloat
     var radius: CGFloat = M.radiusMd
+    var initials: String? = nil
     @EnvironmentObject private var app: AppModel
     @Environment(\.palette) private var p
     @State private var image: UIImage?
@@ -21,6 +22,10 @@ struct Artwork: View {
             p.artworkPlaceholder
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let initials {
+                Text(verbatim: initials)
+                    .font(.sirtone(Ty.bodyStrong))
+                    .foregroundStyle(p.textSecondary)
             } else {
                 Image(systemName: "music.note")
                     .font(.system(size: size * 0.3))

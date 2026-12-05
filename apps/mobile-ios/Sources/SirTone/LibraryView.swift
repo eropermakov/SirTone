@@ -374,11 +374,7 @@ struct ArtistsView: View {
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, a in
                 NavigationLink(value: LibraryRoute.artist(id: a.id, name: a.name)) {
                     HStack(spacing: M.space3) {
-                        Text(verbatim: String(a.name.prefix(1)).uppercased())
-                            .font(.sirtone(Ty.bodyStrong))
-                            .foregroundStyle(p.textSecondary)
-                            .frame(width: 44, height: 44)
-                            .background(p.artworkPlaceholder, in: Circle())
+                        ArtistArtwork(artist: a)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: a.name).font(.sirtone(Ty.body)).foregroundStyle(p.textPrimary).lineLimit(1)
                             Text(verbatim: L.count("tracks", Int(a.tracks)))
@@ -420,6 +416,25 @@ struct ArtistsView: View {
         artists += page.artists
         next = page.next
         done = page.next == nil
+    }
+}
+
+private struct ArtistArtwork: View {
+    let artist: ArtistItem
+    @EnvironmentObject private var app: AppModel
+    @State private var hash: String?
+
+    var body: some View {
+        Artwork(hash: hash, size: M.tapWeb, radius: M.tapWeb / 2,
+                initials: String(artist.name.prefix(1)).uppercased())
+            .task(id: artist.id) {
+                guard let library = app.library else { return }
+                let id = artist.id, name = artist.name
+                hash = await Task.detached { library.artistCover(artistId: id) }.value
+                guard !Task.isCancelled, app.beginArtistPhotoLookup(id) else { return }
+                let online = await Task.detached { library.fetchArtistCover(artistId: id, name: name) }.value
+                if !Task.isCancelled, let online { hash = online }
+            }
     }
 }
 

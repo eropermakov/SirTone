@@ -30,6 +30,7 @@ sirtone-library = { workspace = true }
 sirtone-wave = { workspace = true }
 sirtone-audio = { workspace = true }
 sirtone-recognize = { workspace = true }
+sirtone-net = { workspace = true }
 sirtone-sync = { workspace = true }
 sirtone-playback = { workspace = true }
 sirtone-transfer = { workspace = true }
