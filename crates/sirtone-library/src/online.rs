@@ -268,7 +268,7 @@ mod tests {
     fn artist_photo_scan_can_pass_a_page_of_unmatched_artists() {
         let mut c = open_in_memory().unwrap();
         let track = track(&mut c, 1, Identity::Inferred, 200_000);
-        let later = artist_get_or_create(&mut c, "Пикник").unwrap();
+        let later = artist_get_or_create(&c, "Пикник").unwrap();
         c.execute(
             "INSERT INTO track_artist(track_id, artist_id, role, position) VALUES (?1, ?2, 'featured', 1)",
             params![track, later],
